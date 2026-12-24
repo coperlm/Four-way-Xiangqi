@@ -102,8 +102,10 @@ class GameEngine {
         this._turnMark = null;
         this.boardRenderer.reset();
         if (window.sound) window.sound.play('start');
+        this.commit();
         // 自己摆的局面可能一上来就有人被将军，或先走的一方无子可动
-        this.commit(start ? gs.settle() : []);
+        const events = start ? gs.settle() : [];
+        if (events.length) this.commit(events);
     }
 
     // ================= 走子 =================
@@ -256,13 +258,7 @@ class GameEngine {
         this._turnMark = `${this.gameState.currentPlayer}:${this.gameState.turn}`;
         this.setTurnElapsed(elapsed);
         // 本地读档后，下一局与规则界面沿用存档里的规则
-        if (this.session && !this.online) {
-            const rules = this.gameState.rules;
-            // 混战的胜利条件是固定值，不能带进下一局的组队设置
-            this.session.settings = Object.assign({}, rules,
-                rules.mode === Config.MODES.FFA && { victory: Config.DEFAULT_RULES.victory });
-            this.session._syncSettingsUI();
-        }
+        if (this.session && !this.online) this.session.adoptRules(this.gameState.rules);
         this.boardRenderer.reset();
         this.updateUI();
         if (!this.overlay) this.updateMoveHistory();
@@ -527,7 +523,7 @@ class GameEngine {
             const owner = players.find(s => s.colors.includes(p));
             const mine = !!owner && this.online && owner.key === this.session.key;
             const absent = gs.outOfPlay.includes(p);
-            const out = !absent && !gs.pieceCounts[p] && gs.gamePhase !== 'ready';
+            const out = gs.eliminationOrder.includes(p);
             const color = Config.PLAYER_COLORS[p].name;
             const set = (part, text) => {
                 const el = seat.querySelector(`.seat__${part}`);

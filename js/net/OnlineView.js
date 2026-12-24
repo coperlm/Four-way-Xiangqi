@@ -182,9 +182,10 @@ class OnlineView {
     /** 还在局里时先问一句：误点一下，座位就交给电脑了 */
     async leave() {
         const s = this.session, gs = s.gameEngine.gameState;
-        if (s.inProgress() && s.myColors.some(c => gs.hasKing(c))) {
-            const question = s.isHost && !s.heir() ? '没有别人能接着当房主，离开后这一局就没了。' : '离开后由电脑替你下。用同一个房间号可以回来接着下。';
-            if (!await Utils.confirmModal(question, '离开', '接着下')) return;
+        const question = () => (!s.inProgress() || !s.myColors.some(c => gs.hasKing(c)) ? null
+            : s.isHost && !s.heir() ? '没有别人能接着当房主，离开后这一局就没了。' : '离开后由电脑替你下。用同一个房间号可以回来接着下。');
+        for (let asked = null, now; (now = question()) && now !== asked; asked = now) {   // 确认框开着时别人可能走了，后果变了就重新问
+            if (!await Utils.confirmModal(now, '离开', '接着下')) return;
         }
         s.leave();
     }

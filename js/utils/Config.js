@@ -142,6 +142,8 @@ class Config {
     
     // 兵/卒固定朝向：由初始格决定，指向最近的相邻敌人（4 兵 = 2 管一个邻敌 + 2 管另一个）
     // 未过河只能沿 facing 前进一格；过河后可前进 + 两侧垂直方向，永不后退
+    static FACING_NAMES = { up: '朝上', down: '朝下', left: '朝左', right: '朝右' };
+
     // 初始棋子位置（基于旋转对称）
     static INITIAL_POSITIONS = {
         3: [ // 黑方 - 左上角（邻敌：红方↓、蓝方→）

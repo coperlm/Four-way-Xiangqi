@@ -64,14 +64,8 @@ const StartPosition = (() => {
         return null;
     }
 
-    /** 把某一时刻的局面当作开局：已出局的颜色不上场 */
-    function of(gs) {
-        const order = Config.TURN_ORDER, at = order.indexOf(gs.currentPlayer);
-        return {
-            pieces: gs.pieceList().filter(p => gs.hasKing(p[3])),
-            cp: order.map((_, i) => order[(at + i) % 4]).find(c => gs.hasKing(c)) ?? gs.currentPlayer
-        };
-    }
+    /** 把某一时刻的局面当作开局 */
+    const of = gs => ({ pieces: gs.pieceList(), cp: gs.currentPlayer });
 
     const standard = () => of(new GameState());
 

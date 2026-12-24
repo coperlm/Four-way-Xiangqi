@@ -372,6 +372,7 @@ class CDP {
       const count = 'window.gameInterface.editor.state.pieceList().length';
       await p.click('#modeLocalBtn');
       await p.click('#editStartBtn');
+      t(`[摆棋/${name}] 进来后焦点在棋盘上`, await p.wait('document.activeElement.classList.contains("chess-cell")'));
       t(`[摆棋/${name}] 从标准开局开始改`, await p.wait(`${count} === 40 && !document.getElementById("editorBar").classList.contains("hidden")`));
       await p.click('#editorClearBtn');
       t(`[摆棋/${name}] 没摆好时不能完成`, await p.eval('document.getElementById("editorDoneBtn").disabled && /至少要摆两方/.test(document.getElementById("editorHint").textContent)'));
@@ -395,6 +396,19 @@ class CDP {
         await p.click('#editorUndoBtn');
         t('[摆棋/电脑] 撤销', await p.eval('window.gameInterface.editor.state.getPiece(4, 5).type === "rook"'));
       }
+      if (!viewport.mobile) {   // 全程键盘：焦点不能丢
+        const press = async (key, code, text) => { for (const type of [text ? 'keyDown' : 'rawKeyDown', 'keyUp']) await cdp.send('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode: code, text }, p.sid); await sleep(60); };
+        const focus = 'document.activeElement.id || document.activeElement.className';
+        await p.eval('document.getElementById("cell-4-5").focus()');
+        await press('Enter', 13, '\r');
+        await p.eval('document.getElementById("editorRemoveBtn").focus()');
+        await press('Enter', 13, '\r');
+        t('[摆棋/电脑] 键盘拿掉后焦点回到棋盘', (await p.eval(count)) === 2 && (await p.eval(focus)) === 'cell-4-5', await p.eval(focus));
+        await press('z', 90);
+        await p.eval('document.getElementById("editorUndoBtn").focus()');
+        await press('Enter', 13, '\r');
+        t('[摆棋/电脑] 读屏念出兵的朝向', await p.eval('(() => { const e = window.gameInterface.editor, s = StartPosition.standard(); e._change(s.pieces, s.cp); const label = document.getElementById("cell-3-9").getAttribute("aria-label"); e.undo(); return label; })()') === '3列9行 红方兵，朝右');
+      }
       await p.click('#editorDoneBtn');
       t(`[摆棋/${name}] 回到开局窗口，写明局面`, await p.wait('/红方 2 子、黑方 1 子，红方先走/.test(document.getElementById("startSummary").textContent) && document.querySelector("#localBots [data-color=\\"1\\"]").disabled'));
       await p.eval('document.querySelector("#localBots [data-color=\\"3\\"]").value = "easy"');
@@ -414,6 +428,12 @@ class CDP {
       await p.wait('!document.getElementById("confirmModal").classList.contains("hidden")');
       await p.click('#confirmModalOk');
       t(`[摆棋/${name}] 恢复标准开局`, await p.wait(`${STATE_PIECES} === 40 && window.gameEngine.gameState.start === null && window.gameEngine.gameState.currentPlayer === 0`));
+      // 下着的时候又摆了一个局面但没开：「再来一局」仍按刚下完的这局开
+      await p.move(0, 6, 0, 5);
+      await p.eval('window.gameInterface.useStart({ pieces: StartPosition.standard().pieces.slice(1), cp: 0 }); window.gameInterface.closeSetup(); window.gameEngine.perform({ type: "resign", colors: [2] })');
+      await p.wait('!document.getElementById("resultModal").classList.contains("hidden")');
+      await p.click('#resultAgainBtn');
+      t(`[摆棋/${name}] 再来一局沿用刚下完的局面`, await p.wait(`window.gameEngine.gameState.gamePhase === "playing" && window.gameEngine.gameState.moveHistory.length === 0 && ${STATE_PIECES} === 40`), await p.eval(STATE_PIECES));
       t(`[摆棋/${name}] 无页面报错`, p.errors.length === 0, p.errors.slice(0, 3).join(' | '));
       await p.close();
     }
@@ -639,6 +659,10 @@ class CDP {
       t('[结算] 直接回放本局', await p.wait('window.replay.active && window.replay.moves.length === window.gameEngine.gameState.moveHistory.length'));
       for (const type of ['rawKeyDown', 'keyUp']) await cdp.send('Input.dispatchKeyEvent', { type, key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 }, p.sid);
       t('[回放] 方向键翻页', await p.wait('window.replay.index === 1'));
+      await p.click('#replayLastBtn');
+      t('[回放] 出局的玩家卡标出出局', (await p.eval('document.querySelector("#seat0 .seat__tag").textContent')) === '出局');
+      await p.click('#replayFirstBtn');
+      await p.click('#replayNextBtn');
       await p.click('#replayAutoBtn');
       t('[回放] 自动播放', await p.wait('window.replay.index === 3', 4000));
       await p.click('#replayExitBtn');

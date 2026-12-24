@@ -209,6 +209,7 @@ class BoardRenderer {
             }
             const piece = gs.getPiece(cell.x, cell.y);
             const label = `${cell.x}列${cell.y}行 ${piece ? Config.PLAYER_COLORS[piece.player].name + piece.getName() : '空'}`
+                + (this._editor && piece && piece.facing ? `，${Config.FACING_NAMES[piece.facing]}` : '')
                 + (/possible-move|enemy-piece/.test(own) ? '，可走' : '');
             if (cell.label !== label) {
                 cell.label = label;
@@ -284,6 +285,9 @@ class BoardRenderer {
         const cell = this._cell(x, y);
         if (cell) cell.tabIndex = 0;
     }
+
+    /** 把键盘焦点放到棋盘上 */
+    focus() { this._cell(this._cursor.x, this._cursor.y).focus({ preventScroll: true }); }
 
     /** 方向键移动焦点，回车/空格等同点击 */
     _onKey(e) {

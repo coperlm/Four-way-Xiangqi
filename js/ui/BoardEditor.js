@@ -52,7 +52,9 @@ class BoardEditor {
         boardRenderer.gameState = this.state;
         boardRenderer.setEnabled(true);
         this._show(start.pieces, start.cp);
-        if (this.el) this.el.bar.classList.remove('hidden');
+        if (!this.el) return;
+        this.el.bar.classList.remove('hidden');
+        boardRenderer.focus();   // 刚点的按钮随开局窗口一起关掉了
     }
 
     exit() {
@@ -165,7 +167,7 @@ class BoardEditor {
         if (!el) return;
         const held = gs.selectedPiece;
         for (const button of el.colors.children) button.setAttribute('aria-pressed', String(Number(button.dataset.player) === this.color));
-        const focused = el.box.contains(document.activeElement) ? document.activeElement.dataset.kind : null;
+        const active = document.activeElement, focused = el.box.contains(active) ? active.dataset.kind : null;
         el.box.replaceChildren(...StartPosition.kinds(this.color).map((kind, i) => {
             const button = document.createElement('button'), left = this._left(kind), name = Config.PIECE_NAMES[this.color][kind.type];
             button.type = 'button';
@@ -175,11 +177,10 @@ class BoardEditor {
             button.textContent = name;
             if (kind.facing) button.dataset.facing = kind.facing;
             button.disabled = !left;
-            button.setAttribute('aria-label', `${name}${kind.facing ? '，朝' + { up: '上', down: '下', left: '左', right: '右' }[kind.facing] : ''}，剩 ${left} 枚`);
+            button.setAttribute('aria-label', `${name}${kind.facing ? `，${Config.FACING_NAMES[kind.facing]}` : ''}，剩 ${left} 枚`);
             button.setAttribute('aria-pressed', String(!!held && held.x < 0 && held.piece.type === kind.type && (held.piece.facing || 0) === kind.facing));
             return button;
         }));
-        if (focused !== null) el.box.children[focused].focus();
         el.first.value = String(gs.currentPlayer);
         el.undo.disabled = !this._undo.length;
         el.remove.disabled = !held || held.x < 0;
@@ -188,6 +189,10 @@ class BoardEditor {
         el.hint.textContent = !held ? problem || '点棋子可以移动或拿掉；点下面的棋子放到盘上'
             : held.x < 0 ? '点盘上的圆点放下' : '点圆点移动，或点「拿掉」';
         el.hint.className = 'note' + (!held && problem ? ' note--error' : '');
+        // 盒子里的按钮是重建的；刚点的按钮变灰后焦点会丢，放回棋盘
+        const target = focused === null ? active : el.box.children[focused];
+        if (target.disabled) this.engine.boardRenderer.focus();
+        else if (focused !== null) target.focus({ preventScroll: true });
     }
 }
 

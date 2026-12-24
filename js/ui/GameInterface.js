@@ -267,9 +267,16 @@ class GameInterface {
     /** 用摆好的（或回放里的）局面开一局：回到开局窗口选谁来下 */
     useStart(start, rules) {
         this._setStart(start);
-        if (rules && this.onlineSession) Object.assign(this.onlineSession.settings, rules);
+        if (rules) this.onlineSession.adoptRules(rules);
         this.setupMode = 'local';
         this.openSetup();
+    }
+
+    /** 开局局面和当前规则合不上时说明原因 */
+    _startBlocked() {
+        const problem = this.start && StartPosition.problem(this.start, this.onlineSession.settings.mode);
+        if (problem) Utils.showMessage(problem, 'warning');
+        return !!problem;
     }
 
     /** 续上本地存档：设置窗口让开，直接看棋盘 */
@@ -285,8 +292,7 @@ class GameInterface {
         const os = window.onlineSession;
         if (os && os.inRoom) await os.leave();
         if (os && os._readSettingsFromUI) os._readSettingsFromUI();
-        const problem = this.start && StartPosition.problem(this.start, os && os.settings.mode);
-        if (problem) { Utils.showMessage(problem, 'warning'); return; }
+        if (this._startBlocked()) return;
         const { gameState: gs } = this.gameEngine;
         if (gs.gamePhase === 'playing' && gs.moveHistory.length && this.gameEngine.humansInPlay()) {
             const ok = await Utils.confirmModal('这一局还没下完。开新的一局后，它就找不回来了。', '开新的一局', '接着下');
@@ -305,8 +311,14 @@ class GameInterface {
         this.closeModalById('resultModal');
         const os = window.onlineSession;
         if (os && os.suspended) os.retryConnect();
-        else if (os && os.active && !os.canStart()) this.openSetup();
-        else this.gameEngine.startNewGame();
+        else if (os && os.active) {
+            if (os.canStart()) this.gameEngine.startNewGame();
+            else this.openSetup();
+        } else {
+            this._setStart(this.gameEngine.gameState.start);   // 用刚下完那局的局面，不用后来摆了还没开的
+            if (this._startBlocked()) this.openSetup();
+            else this.gameEngine.startNewGame();
+        }
     }
 }
 

@@ -101,6 +101,12 @@ class OnlineSession {
     _readSettingsFromUI() { this.view.readSettings(this.settings); }
     _syncSettingsUI() { this.view.syncSettings(); }
 
+    /** 下一局沿用某一局的规则。混战的胜利条件是固定值，不能带进组队设置 */
+    adoptRules(rules) {
+        this.settings = Object.assign({}, rules, rules.mode === Config.MODES.FFA && { victory: Config.DEFAULT_RULES.victory });
+        this._syncSettingsUI();
+    }
+
     onSettingsChanged() {
         if (this.active && !this.isHost) return;
         this._readSettingsFromUI();

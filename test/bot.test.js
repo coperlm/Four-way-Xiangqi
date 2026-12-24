@@ -532,6 +532,21 @@ run('电脑棋手测试', async () => {
     await host.session.view.leave();
     t('没人能接任时说明这一局会没', /这一局就没了/.test(asked.at(-1)) && host.session.active, asked.at(-1));
     await leaveAll(all);
+
+    // 确认框开着时唯一的接任者走了：重新说明后果
+    const pair = await table(2);
+    asked.length = 0;
+    let first = true;
+    Utils.confirmModal = async text => {
+      asked.push(text);
+      if (first) { first = false; pair.guests[0].session.leave(); await settle(); return true; }
+      return false;
+    };
+    await pair.host.session.view.leave();
+    t('确认期间没人能接任了：重新问，不直接离开', asked.length === 2 && /电脑替你下/.test(asked[0]) && /这一局就没了/.test(asked[1]) && pair.host.session.active, asked.join(' | '));
+    Utils.confirmModal = text => { asked.push(text); return Promise.resolve(answer); };
+    await leaveAll(pair.all);
+
     asked.length = 0;
     const lobby = await table(2, { start: false });
     await lobby.guests[0].session.view.leave();

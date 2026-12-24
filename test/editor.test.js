@@ -148,6 +148,17 @@ run('摆棋测试', async () => {
     said.length = 0;
     c.engine.newGame(LAST, [], {}, start([...KINGS.slice(0, 2), KINGS[2], [5, 5, 'rook', 1, 0]], 2));
     t('普通开局不误报', !said.some(m => /将军|困毙/.test(m)), said.join());
+
+    // 先走的一方一步都走不了：开局即终局。上一局也是下完的，结算照样要弹
+    const blocked = start([...KINGS, [1, 0, 'horse', 2, 0], [0, 1, 'rook', 2, 0]], 3);   // 黑将的两个出口被队友占住
+    c.engine.newGame({ mode: 'team' });
+    c.engine.perform({ type: 'draw' });
+    await advance(1000);
+    const shown = c.results.length;
+    c.engine.newGame({ mode: 'team' }, [], {}, blocked);
+    await advance(1000);
+    t('开局即终局时也弹结算，用时从零算', c.gs.gamePhase === 'finished' && c.gs.winner === 'TEAM1' && c.results.length === shown + 1 && c.engine.getGameDuration() === '0分0秒',
+      `${c.gs.gamePhase} ${c.gs.winner} ${c.results.length - shown} ${c.engine.getGameDuration()}`);
   }
 
   // ===== 对电脑：从摆好的局面开始，电脑正常走，走法都合规 =====
@@ -196,7 +207,7 @@ run('摆棋测试', async () => {
     c.engine.newGame(LAST);
     play(c, 0, 6, 0, 5); play(c, 9, 6, 9, 5); play(c, 9, 3, 9, 4);
     const v = client(), got = [];
-    window.gameInterface = { useStart: (...a) => got.push(a), closeReplay() {}, openSetup() {}, closeModalById() {} };
+    const ui = window.gameInterface = { useStart: (...a) => got.push(a), closeReplay() {}, openSetup() {}, closeModalById() {} };
     v.replay.enter(v.replay.parse(c.replay.exportText()));
     v.replay.goto(2);
     v.replay.playFromHere();
@@ -220,6 +231,57 @@ run('摆棋测试', async () => {
     v.replay.playFromHere();
     t('对手都出局了：说明原因，留在回放里', got.length === 0 && v.replay.active && said.some(m => /不能接着下/.test(m)), said.join());
     v.replay.exit();
+
+    // 有人在自己的回合认输：回放里轮到谁走、谁出局，都和当时的对局一致
+    const rng = makeRng(9);
+    let wrong = 0, checked = 0;
+    for (let g = 0; g < 30; g++) {
+      const live = client(), turns = [];
+      live.engine.newGame(FFA);
+      const note = () => { turns[live.gs.moveHistory.length] = [live.gs.currentPlayer, live.gs.eliminationOrder.join()].join('/'); };
+      note();
+      for (let i = 0; i < 60 && live.gs.gamePhase === 'playing'; i++) {
+        if (rng() < 0.05) live.engine.perform({ type: 'resign', colors: [rng() < 0.6 ? live.gs.currentPlayer : Math.floor(rng() * 4)] });
+        else { const moves = legalMoves(live); play(live, ...moves[Math.floor(rng() * moves.length)]); }
+        if (live.gs.gamePhase === 'playing') note();
+      }
+      if (!live.gs.moveHistory.length) continue;
+      if (live.gs.gamePhase === 'finished') turns.length = Math.min(turns.length, live.gs.moveHistory.length);   // 终局那一手没有下一家
+      const text = v.replay.parse(live.replay.exportText());
+      for (let i = 0; i < turns.length; i++) {
+        const s = v.replay._stateAt(i, text);
+        checked++;
+        if ([s.currentPlayer, s.eliminationOrder.join()].join('/') !== turns[i]) wrong++;
+      }
+    }
+    t('有人认输后，回放里轮到谁走、谁出局都对', wrong === 0 && checked > 600, `${wrong}/${checked}`);
+
+    // 混战回放接着下：不把混战固定的胜利条件带进以后的组队设置；文件里的规则先规整
+    const r = client();
+    r.session.adoptRules({ mode: 'ffa', victory: 'last_team', friendlyFire: false });
+    t('混战的胜利条件不带进组队设置', r.session.settings.mode === 'ffa' && r.session.settings.victory === 'any_king');
+    const odd = JSON.parse(atob(c.replay.exportText().split('.')[0]));
+    odd.r = { m: 'nonsense', v: 7 };
+    const oddBody = btoa(JSON.stringify(odd));
+    got.length = 0;
+    v.replay.enter(v.replay.parse(`${oddBody}.${v.replay._sign(oddBody)}`));
+    v.replay.playFromHere();
+    t('回放文件里的规则不合法时按默认规则', JSON.stringify(got[0][1]) === JSON.stringify(Config.DEFAULT_RULES), JSON.stringify(got[0][1]));
+
+    // 联机房间里不能换开局：说明原因，不动房间的规则
+    {
+      delete window.gameInterface;   // 建房会用到完整的界面
+      const { host, all } = await table(2, { start: false, settings: LAST });
+      window.gameInterface = ui;
+      got.length = 0;
+      said.length = 0;
+      host.replay.enter(host.replay.parse(c.replay.exportText()));
+      host.replay.playFromHere();
+      t('联机房间里不能从回放接着下，规则不变', got.length === 0 && host.session.settings.victory === 'last_team' && said.some(m => /联机房间里不能/.test(m)), said.join());
+      delete window.gameInterface;
+      await leaveAll(all);
+      window.gameInterface = ui;
+    }
 
     // 摆棋、回放互相让开
     v.editor.enter(StartPosition.standard());
