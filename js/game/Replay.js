@@ -239,7 +239,8 @@ class Replay {
         gs.setRules(source.rules);
         for (const color of source.outOfPlay) gs.removeColor(color);
         const eliminate = atMove => {
-            for (const e of source.eliminations) if (e.atMove === atMove) gs.clearColor(e.player);
+            for (const e of source.eliminations) if (e.atMove === atMove) gs.eliminatePlayer(e.player);
+            if (!gs.hasKing(gs.currentPlayer)) gs.nextPlayer();   // 正轮到的人出局了：换下一家
         };
         eliminate(0);
         for (let k = 0; k < index; k++) {
@@ -357,7 +358,8 @@ class Replay {
 
     /** 把正在看的这一手当作开局局面，去开局窗口选谁来下 */
     playFromHere() {
-        const start = StartPosition.of(this.state), { rules } = this;
+        if (this.ge.session.inRoom) { Utils.showMessage('联机房间里不能换开局局面，离开房间后再从这里接着下', 'warning'); return; }
+        const start = StartPosition.of(this.state), { rules } = this.state;
         const problem = StartPosition.problem(start, rules.mode);
         if (problem) { Utils.showMessage(`这一手不能接着下：${problem}`, 'warning'); return; }
         this.exit();
