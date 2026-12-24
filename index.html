@@ -7,17 +7,17 @@
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-    <meta name="theme-color" content="#4a2b16">
+    <meta name="theme-color" content="#5b351b">
     <meta name="description" content="四人象棋 - 传统中国象棋的四人对战版本">
     <title>四人象棋</title>
-    
+
     <!-- PWA Manifest -->
     <link rel="manifest" href="manifest.json">
-    
+
     <!-- Favicon -->
     <link rel="icon" sizes="any" href="assets/icons/favicon.ico">
     <link rel="apple-touch-icon" sizes="180x180" href="assets/icons/apple-touch-icon.png">
-    
+
     <!-- 页面脚本：有 CSP 标签时浏览器不会提前扫描下载，所以放在最前面并用 defer 并行下载。
          发布时按这里的顺序合并压缩成 js/app.js（tools/stage-site.js） -->
     <script defer src="js/utils/Config.js"></script>
@@ -42,176 +42,191 @@
     <script defer src="js/pwa.js"></script>
 
     <link rel="stylesheet" href="styles/style.css">
+    <link rel="preload" href="assets/fonts/chess-kai.woff2" as="font" type="font/woff2" crossorigin>
 
-    <!-- 尽早执行：深色模式，避免刷新时闪白 -->
+    <!-- 尽早执行：主题与棋盘皮肤，避免刷新时闪一下 -->
     <script src="js/boot.js"></script>
 </head>
-<body class="min-h-screen">
-    <!-- 游戏标题 -->
-    <header>
-        <div class="container mx-auto text-center">
-            <h1 class="font-bold">四人象棋</h1>
-            <p>四人对战 · 本地 / 联机 <span id="appVersion"></span></p>
+<body>
+    <!-- 图标 -->
+    <svg class="hidden" aria-hidden="true">
+        <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+        <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></symbol>
+        <symbol id="i-draw" viewBox="0 0 24 24"><path d="M5 9h14M5 15h14"/></symbol>
+        <symbol id="i-flag" viewBox="0 0 24 24"><path d="M6 21V4h12l-3 4.5 3 4.5H6"/></symbol>
+        <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/></symbol>
+        <symbol id="i-book" viewBox="0 0 24 24"><path d="M12 6.5C10 5 7 4.5 4 4.5V18c3 0 6 .5 8 2 2-1.500 5-2 8-2V4.500c-3 0-6 .5-8 2zM12 6.500V20"/></symbol>
+        <symbol id="i-tune" viewBox="0 0 24 24"><path d="M4 8h8M18 8h2M4 16h2M12 16h8"/><circle cx="15" cy="8" r="2.500"/><circle cx="9" cy="16" r="2.500"/></symbol>
+        <symbol id="i-chat" viewBox="0 0 24 24"><path d="M4 5h16v11.500H10.500L6 20v-3.500H4z"/></symbol>
+        <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 6 .4l3-3a4 4 0 0 0-5.700-5.700l-1 1M14 10a4 4 0 0 0-6-.4l-3 3a4 4 0 0 0 5.700 5.700l1-1"/></symbol>
+        <symbol id="i-device" viewBox="0 0 24 24"><path d="M7 3h10v18H7zM11 17.500h2"/></symbol>
+        <symbol id="i-people" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.200"/><path d="M3 20c0-3.500 2.500-6 6-6s6 2.500 6 6M16 5a3.200 3.200 0 0 1 0 6M18 14.500c2 .8 3 2.800 3 5.500"/></symbol>
+        <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+        <symbol id="i-again" viewBox="0 0 24 24"><path d="M20 11.500A8 8 0 1 0 17.500 17.500M20 5v6.500h-6.500"/></symbol>
+        <symbol id="i-first" viewBox="0 0 24 24"><path d="m18 6-7 6 7 6M7 6v12"/></symbol>
+        <symbol id="i-prev" viewBox="0 0 24 24"><path d="m15 6-7 6 7 6"/></symbol>
+        <symbol id="i-next" viewBox="0 0 24 24"><path d="m9 6 7 6-7 6"/></symbol>
+        <symbol id="i-last" viewBox="0 0 24 24"><path d="m6 6 7 6-7 6M17 6v12"/></symbol>
+    </svg>
+
+    <!-- 顶栏：标题、轮到谁、工具 -->
+    <header class="topbar">
+        <h1 class="topbar__title">四人象棋 <small><span id="appVersion"></span></small></h1>
+        <div class="topbar__status">
+            <span id="turnPill" class="turn-pill hidden" aria-live="polite" aria-atomic="true"><span id="currentPlayer">红方</span></span>
+            <span id="gameStatus" class="topbar__text" aria-live="polite" aria-atomic="true">未开始</span>
+            <span id="turnTimerRow" class="hidden"><span id="turnTimer" class="turn-timer"></span></span>
         </div>
+        <nav class="topbar__tools" aria-label="工具">
+            <button id="chatOpenBtn" class="tool hidden" title="聊天" aria-label="聊天"><svg class="ico"><use href="#i-chat"/></svg><span class="tool__text">聊天</span><b id="chatBadge" class="badge hidden"></b></button>
+            <button id="replayOpenBtn" class="tool" title="对局记录"><svg class="ico"><use href="#i-list"/></svg><span class="tool__text">记录</span></button>
+            <button id="rulesOpenBtn" class="tool" title="游戏规则"><svg class="ico"><use href="#i-book"/></svg><span class="tool__text">规则</span></button>
+            <button id="settingsOpenBtn" class="tool" title="设置"><svg class="ico"><use href="#i-tune"/></svg><span class="tool__text">设置</span></button>
+        </nav>
+        <div id="turnBarRow" class="turn-bar hidden" aria-hidden="true"><i id="turnBar"></i></div>
     </header>
 
-    <!-- 主游戏区域 -->
-    <main class="container mx-auto">
-        <div class="flex flex-col lg:flex-row gap-8">
-            <!-- 左侧控制面板 -->
-            <div class="lg:w-1/4">
-                <div class="bg-white rounded-lg shadow-lg p-4">
-                    <!-- 头部：轮到谁（胶囊）+ 状态 + 倒计时（一行，省高度） -->
-                    <div class="ctrl-head">
-                        <span id="turnPill" class="turn-pill" aria-live="polite" aria-atomic="true"><span id="currentPlayer">红方</span></span>
-                        <span id="gameStatus" class="ctrl-status" aria-live="polite" aria-atomic="true">等待开始</span>
-                        <span id="turnTimerRow" class="turn-timer-wrap hidden"><span id="turnTimer" class="turn-timer"></span></span>
-                    </div>
-                    <div id="turnBarRow" class="turn-bar-row hidden" aria-hidden="true"><i id="turnBar"></i></div>
+    <main>
+        <!-- 四张玩家卡：贴着棋盘上各自的角 -->
+        <section id="seat3" class="seat" data-p="3" aria-label="黑方">
+            <span class="seat__badge disc" data-player="3" aria-hidden="true">将</span>
+            <div class="seat__main"><b class="seat__name">黑方</b><span class="seat__tag"></span></div>
+            <div class="seat__info"><span class="seat__team"></span><span class="seat__count"></span></div>
+            <div class="seat__lost" aria-label="被吃棋子"></div>
+        </section>
+        <section id="seat1" class="seat" data-p="1" aria-label="蓝方">
+            <span class="seat__badge disc" data-player="1" aria-hidden="true">帅</span>
+            <div class="seat__main"><b class="seat__name">蓝方</b><span class="seat__tag"></span></div>
+            <div class="seat__info"><span class="seat__team"></span><span class="seat__count"></span></div>
+            <div class="seat__lost" aria-label="被吃棋子"></div>
+        </section>
 
-                    <div class="online-row">
-                        <button id="setupOpenBtn" class="online-btn online-btn--start">新游戏/房间状态</button>
-                    </div>
-                    <div class="online-row online-row--acts">
-                        <button id="undoBtn" class="online-btn online-btn--leave" disabled>悔棋</button>
-                        <button id="surrenderBtn" class="online-btn online-btn--danger" disabled>认输</button>
-                        <button id="drawBtn" class="online-btn online-btn--join" disabled>求和</button>
-                    </div>
-                    <div class="online-row online-row--tools">
-                        <button id="replayOpenBtn" class="online-btn online-btn--copy">对局记录</button>
-                        <button id="rulesOpenBtn" class="online-btn online-btn--copy">游戏规则</button>
-                        <button id="settingsOpenBtn" class="online-btn online-btn--copy">设置</button>
-                    </div>
-                </div>
-
-                <!-- 玩家信息 -->
-                <div class="bg-white rounded-lg shadow-lg p-4 mt-4">
-                    <h3 class="text-base font-bold mb-2">玩家信息</h3>
-                    <div class="piece-counts">
-                        <span class="pc pc--black">黑(左上) <b id="blackPieces">10</b></span>
-                        <span class="pc pc--blue">蓝(右上) <b id="bluePieces">10</b></span>
-                        <span class="pc pc--red">红(左下) <b id="redPieces">10</b></span>
-                        <span class="pc pc--green">绿(右下) <b id="greenPieces">10</b></span>
-                    </div>
-                    <div id="capturedTray" class="captured-tray"></div>
-                </div>
-
-                <!-- 联机房间状态（联机时显示） -->
-                <div id="onlineInfoPanel" class="bg-white rounded-lg shadow-lg p-4 mt-4 hidden">
-                    <h3 class="text-base font-bold mb-2">联机对局</h3>
-                    <div id="onlineStatus" class="online-status">未联机</div>
-                    <div id="onlineRoster" class="online-roster"></div>
-                    <div id="roomAdmin" class="room-admin hidden"></div>
-                    <div class="online-row">
-                        <button id="roomSetupBtn" class="online-btn online-btn--copy">房间设置</button>
-                        <button id="chatOpenBtn" class="online-btn online-btn--copy">聊天</button>
-                    </div>
-                </div>
-            </div>
-
-            <!-- 棋盘区域 -->
-            <div id="boardCol" class="lg:w-2/4 flex justify-center">
-                <div class="relative">
-                    <!-- 棋盘 (10x10格子 + 河界分隔线) -->
-                    <div id="chessBoard">
-                        <!-- 棋盘格子和河界将通过JavaScript动态生成 -->
-                    </div>
-
-                    <!-- 事件横幅：将军 / 困毙 / 将死（盖在棋盘正中央的圆环） -->
-                    <div id="eventBanner" class="event-banner" data-type="check" aria-live="assertive">
-                        <div class="event-banner__ring">
-                            <span id="eventBannerText" class="event-banner__text"></span>
-                        </div>
-                        <div id="eventBannerSub" class="event-banner__sub"></div>
-                    </div>
-                </div>
-            </div>
-
-            <!-- 右侧信息面板 -->
-            <div class="lg:w-1/4">
-                <div class="bg-white rounded-lg shadow-lg p-4">
-                    <h3 class="text-base font-bold mb-2">移动历史</h3>
-                    <div id="moveHistory" class="move-history overflow-y-auto">
-                        <p class="text-gray-500 text-sm">暂无移动记录</p>
-                    </div>
-                </div>
+        <div id="boardCol">
+            <!-- 格子、线和棋子由 BoardRenderer 生成；大小完全由样式决定 -->
+            <div id="chessBoard"></div>
+            <!-- 事件横幅：将军 / 困毙 / 将死（盖在棋盘正中央） -->
+            <div id="eventBanner" class="event-banner" data-type="check" aria-live="assertive">
+                <div class="event-banner__ring"><span id="eventBannerText" class="event-banner__text"></span></div>
+                <div id="eventBannerSub" class="event-banner__sub"></div>
             </div>
         </div>
+
+        <section id="seat0" class="seat" data-p="0" aria-label="红方">
+            <span class="seat__badge disc" data-player="0" aria-hidden="true">帅</span>
+            <div class="seat__main"><b class="seat__name">红方</b><span class="seat__tag"></span></div>
+            <div class="seat__info"><span class="seat__team"></span><span class="seat__count"></span></div>
+            <div class="seat__lost" aria-label="被吃棋子"></div>
+        </section>
+        <section id="seat2" class="seat" data-p="2" aria-label="绿方">
+            <span class="seat__badge disc" data-player="2" aria-hidden="true">将</span>
+            <div class="seat__main"><b class="seat__name">绿方</b><span class="seat__tag"></span></div>
+            <div class="seat__info"><span class="seat__team"></span><span class="seat__count"></span></div>
+            <div class="seat__lost" aria-label="被吃棋子"></div>
+        </section>
+
+        <div class="side side--left">
+            <div class="actions">
+                <button id="setupOpenBtn" class="btn btn--primary"><svg class="ico"><use href="#i-plus"/></svg><span id="setupOpenLabel">新游戏</span></button>
+                <button id="undoBtn" class="btn" title="撤销上一步移动" disabled><svg class="ico"><use href="#i-undo"/></svg><span>悔棋</span></button>
+                <button id="drawBtn" class="btn" title="提议和棋" disabled><svg class="ico"><use href="#i-draw"/></svg><span>求和</span></button>
+                <button id="surrenderBtn" class="btn btn--danger" title="认输" disabled><svg class="ico"><use href="#i-flag"/></svg><span>认输</span></button>
+            </div>
+
+            <!-- 回放控制条（回放时取代上面的操作按钮） -->
+            <div id="replayBar" class="replay-bar hidden">
+                <span id="replayStatus" class="replay-bar__status"></span>
+                <button id="replayFirstBtn" class="btn"><svg class="ico"><use href="#i-first"/></svg></button>
+                <button id="replayPrevBtn" class="btn"><svg class="ico"><use href="#i-prev"/></svg></button>
+                <button id="replayNextBtn" class="btn"><svg class="ico"><use href="#i-next"/></svg></button>
+                <button id="replayLastBtn" class="btn"><svg class="ico"><use href="#i-last"/></svg></button>
+                <button id="replayExitBtn" class="btn btn--primary">退出</button>
+            </div>
+
+            <!-- 联机房间状态（联机时显示） -->
+            <section id="onlineInfoPanel" class="panel hidden">
+                <h2 class="panel__title">联机对局</h2>
+                <div id="onlineStatus" class="note">未联机</div>
+                <div id="onlineRoster" class="roster"></div>
+            </section>
+        </div>
+
+        <div class="side side--right">
+            <section class="panel panel--history">
+                <h2 class="panel__title">走子记录</h2>
+                <div id="moveHistory" class="move-history"><p class="move-empty">还没有走子</p></div>
+            </section>
+        </div>
     </main>
+
+    <!-- 读屏播报每一步棋 -->
+    <div id="moveLive" class="sr-only" role="status"></div>
 
     <!-- 新版本已在后台装好 -->
     <div id="updateBar" class="update-bar hidden" role="status">
         <span>有新版本</span>
-        <button id="updateNowBtn" class="online-btn online-btn--start">刷新</button>
-        <button id="updateLaterBtn" class="online-btn online-btn--leave">稍后</button>
+        <button id="updateNowBtn" class="btn btn--primary btn--small">刷新</button>
+        <button id="updateLaterBtn" class="btn btn--small">稍后</button>
     </div>
 
     <!-- 游戏消息提示 -->
-    <div id="messageToast" role="status" class="bg-blue-500" style="transform: translateY(calc(100% + 6rem));">
-        <p id="messageText">游戏消息</p>
+    <div id="messageToast" role="status" class="toast toast--info" style="transform: translateY(calc(100% + 10rem));">
+        <p id="messageText"></p>
     </div>
 
-    <!-- 对局设置弹窗 -->
+    <!-- 开局 / 房间弹窗 -->
     <div id="setupModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="setupTitle">
         <div class="modal-box">
             <div class="modal-head">
-                <h3 id="setupTitle" class="modal-title">对局设置</h3>
-                <button class="modal-x" data-close="setupModal" title="关闭">✕</button>
+                <h3 id="setupTitle" class="modal-title">开始对局</h3>
+                <button class="modal-x" data-close="setupModal" title="关闭"><svg class="ico"><use href="#i-close"/></svg></button>
             </div>
 
-            <div class="setup-group">
-                <div class="setup-label">对局方式</div>
-                <div class="online-row">
-                    <button id="modeLocalBtn" class="online-btn online-btn--join setup-mode">本地对战</button>
-                    <button id="modeOnlineBtn" class="online-btn online-btn--create setup-mode">联机对战</button>
+            <div id="setupModes" class="mode-cards">
+                <button id="modeLocalBtn" class="mode-card" aria-pressed="false">
+                    <svg class="ico"><use href="#i-device"/></svg><b>本地对战</b><span>同一台设备轮流下</span>
+                </button>
+                <button id="modeOnlineBtn" class="mode-card" aria-pressed="false">
+                    <svg class="ico"><use href="#i-people"/></svg><b>联机对战</b><span>发链接邀请朋友</span>
+                </button>
+            </div>
+
+            <div id="onlineSetup" class="form-group hidden">
+                <div id="roomCard" class="room-card hidden">
+                    <span>房间号 <b id="lobbyRoomCode">—</b></span>
+                    <button id="copyInviteBtn" class="btn btn--small"><svg class="ico"><use href="#i-link"/></svg><span>复制邀请链接</span></button>
                 </div>
-                <div id="setupModeHint" class="online-status"></div>
+                <div id="lobbyRoster" class="roster"></div>
+                <label class="field-label" for="playerNameInput">昵称</label>
+                <input id="playerNameInput" class="input" type="text" maxlength="12" placeholder="留空则随机生成">
+                <div class="row">
+                    <button id="createRoomBtn" class="btn btn--primary">创建房间</button>
+                </div>
+                <div id="joinRow" class="join-row">
+                    <input id="joinRoomInput" class="input" type="text" maxlength="8" placeholder="输入房间号" aria-label="房间号" autocomplete="off" autocapitalize="off" spellcheck="false">
+                    <button id="joinRoomBtn" class="btn">加入房间</button>
+                </div>
+                <div id="lobbyHint" class="note"></div>
             </div>
 
-            <div id="setupRulesGroup" class="setup-group hidden">
-                <div class="setup-label">规则</div>
-                <label class="online-label" for="modeSelect">对战模式</label>
-                <select id="modeSelect" class="online-input">
-                    <option value="team">两两组队（2 人各控一队 · 3 人红蓝 vs 绿 · 4 人 2v2）</option>
-                    <option value="ffa">混战（各自为战，3 或 4 人）</option>
+            <div id="setupRulesGroup" class="form-group hidden">
+                <label class="field-label" for="modeSelect">对战模式</label>
+                <select id="modeSelect" class="input">
+                    <option value="team">两两组队：红蓝 对 绿黑</option>
+                    <option value="ffa">混战：各自为战（3 或 4 人）</option>
                 </select>
-                <label class="online-label" for="victorySelect">胜利条件</label>
-                <select id="victorySelect" class="online-input">
-                    <option value="any_king">吃将任意一方即结束</option>
-                    <option value="last_team">仅剩一队</option>
+                <label class="field-label" for="victorySelect">胜利条件</label>
+                <select id="victorySelect" class="input">
+                    <option value="any_king">吃掉任意一方的将帅即结束</option>
+                    <option value="last_team">打到仅剩一队</option>
                 </select>
-                <label class="online-check"><input id="friendlyFireCheck" type="checkbox"> 友伤（可以吃队友棋子）</label>
-            </div>
-
-            <div id="nameGroup" class="setup-group hidden">
-                <label class="online-label" for="playerNameInput">昵称（留空则随机生成 6 位字母数字 ID）</label>
-                <input id="playerNameInput" class="online-input" type="text" maxlength="12" placeholder="例如 小明">
-            </div>
-
-            <div id="onlineSetup" class="setup-group hidden">
-                <div class="setup-label">联机房间</div>
-                <div class="lobby-head">
-                    <span class="lobby-code">房间号 <b id="lobbyRoomCode">—</b></span>
-                    <button id="copyInviteBtn" class="link-btn hidden">复制邀请链接</button>
-                </div>
-                <div id="lobbyRoster" class="online-roster"></div>
-                <div id="lobbyHint" class="online-status"></div>
-                <div class="online-row">
-                    <button id="createRoomBtn" class="online-btn online-btn--create">创建房间</button>
-                </div>
-                <div class="online-row">
-                    <input id="joinRoomInput" class="online-input online-input--code" type="text" maxlength="8" placeholder="房间号" autocomplete="off" autocapitalize="off" spellcheck="false">
-                    <button id="joinRoomBtn" class="online-btn online-btn--join">加入房间</button>
-                </div>
-                <div class="online-row">
-                    <button id="startOnlineBtn" class="online-btn online-btn--start hidden" disabled>开始 / 重开（房主）</button>
-                    <button id="onlineRetryBtn" class="online-btn online-btn--join hidden">重试连接</button>
-                    <button id="leaveRoomBtn" class="online-btn online-btn--leave hidden">离开房间</button>
-                </div>
+                <label class="switch"><input id="friendlyFireCheck" type="checkbox"><span>友伤：可以吃队友的棋子</span></label>
             </div>
 
             <div class="modal-actions">
-                <button id="startLocalBtn" class="online-btn online-btn--start hidden">开始本地对局</button>
+                <button id="startLocalBtn" class="btn btn--primary hidden">开始对局</button>
+                <button id="startOnlineBtn" class="btn btn--primary hidden" disabled>开始对局</button>
+                <button id="onlineRetryBtn" class="btn hidden">重试连接</button>
+                <button id="leaveRoomBtn" class="btn btn--danger hidden">离开房间</button>
             </div>
         </div>
     </div>
@@ -221,24 +236,18 @@
         <div class="modal-box">
             <div class="modal-head">
                 <h3 id="settingsTitle" class="modal-title">设置</h3>
-                <button class="modal-x" data-close="settingsModal" title="关闭">✕</button>
+                <button class="modal-x" data-close="settingsModal" title="关闭"><svg class="ico"><use href="#i-close"/></svg></button>
             </div>
-            <div class="setup-group">
-                <label class="online-check"><input id="settingDark" type="checkbox"> 深色模式</label>
-            </div>
-            <div class="setup-group">
-                <label class="online-check"><input id="settingSound" type="checkbox"> 音效（默认开启）</label>
-            </div>
-            <div class="setup-group">
-                <label class="online-label" for="settingSkin">棋盘皮肤</label>
-                <select id="settingSkin" class="online-input">
-                    <option value="wood">木色（默认）</option>
-                    <option value="jade">青玉</option>
-                    <option value="ink">墨玉</option>
-                    <option value="lake">湖蓝</option>
-                </select>
-            </div>
-            <div class="online-status">设置会自动保存。<button id="installAppBtn" class="link-btn hidden">安装到桌面</button></div>
+            <label class="switch"><input id="settingDark" type="checkbox"><span>深色模式</span></label>
+            <label class="switch"><input id="settingSound" type="checkbox"><span>音效</span></label>
+            <fieldset id="settingSkin" class="skins">
+                <legend class="field-label">棋盘皮肤</legend>
+                <label class="skin" data-skin="wood"><input type="radio" name="skin" value="wood"><i></i>木色</label>
+                <label class="skin" data-skin="jade"><input type="radio" name="skin" value="jade"><i></i>青玉</label>
+                <label class="skin" data-skin="ink"><input type="radio" name="skin" value="ink"><i></i>墨玉</label>
+                <label class="skin" data-skin="lake"><input type="radio" name="skin" value="lake"><i></i>湖蓝</label>
+            </fieldset>
+            <div class="note">设置会自动保存。<button id="installAppBtn" class="link-btn hidden">安装到桌面</button></div>
         </div>
     </div>
 
@@ -247,37 +256,37 @@
         <div class="modal-box">
             <div class="modal-head">
                 <h3 id="chatTitle" class="modal-title">房间聊天</h3>
-                <button class="modal-x" data-close="chatModal" title="关闭">✕</button>
+                <button class="modal-x" data-close="chatModal" title="关闭"><svg class="ico"><use href="#i-close"/></svg></button>
             </div>
             <div id="chatLog" class="chat-log" role="log" aria-live="polite"></div>
             <div id="chatQuick" class="chip-row"></div>
             <div id="chatEmoji" class="chip-row"></div>
-            <div class="chat-input-row">
-                <input id="chatInput" class="online-input" type="text" maxlength="100" placeholder="说点什么…">
-                <button id="chatSendBtn" class="online-btn online-btn--create">发送</button>
+            <div class="join-row">
+                <input id="chatInput" class="input" type="text" maxlength="100" placeholder="说点什么…" aria-label="聊天内容">
+                <button id="chatSendBtn" class="btn btn--primary">发送</button>
             </div>
         </div>
     </div>
 
     <!-- 求和询问（非阻塞；后台标签页里 confirm 会被浏览器直接当“取消”，故用页面内按钮） -->
     <div id="drawPrompt" class="draw-prompt hidden" role="dialog" aria-modal="true" aria-labelledby="drawPromptText">
-        <div class="draw-prompt__box">
-            <div id="drawPromptText" class="draw-prompt__text">对方提议和棋？</div>
+        <div class="modal-box modal-box--small">
+            <div id="drawPromptText" class="modal-text">对方提议和棋？</div>
             <div class="modal-actions">
-                <button id="drawAcceptBtn" class="online-btn online-btn--start">同意</button>
-                <button id="drawRejectBtn" class="online-btn online-btn--leave">拒绝</button>
+                <button id="drawRejectBtn" class="btn">拒绝</button>
+                <button id="drawAcceptBtn" class="btn btn--primary">同意</button>
             </div>
         </div>
     </div>
 
     <!-- 通用二次确认：替代原生 confirm（微信等 WebView 里原生 confirm 会出现“关闭网页”按钮，误触即退出） -->
     <div id="confirmModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="confirmTitle" aria-describedby="confirmModalText">
-        <div class="modal-box">
-            <div class="modal-head"><h3 id="confirmTitle" class="modal-title">请确认</h3></div>
-            <div id="confirmModalText" class="rules-body"></div>
+        <div class="modal-box modal-box--small">
+            <h3 id="confirmTitle" class="modal-title">请确认</h3>
+            <div id="confirmModalText" class="modal-text"></div>
             <div class="modal-actions">
-                <button id="confirmModalCancel" class="online-btn online-btn--leave">取消</button>
-                <button id="confirmModalOk" class="online-btn online-btn--start">确定</button>
+                <button id="confirmModalCancel" class="btn">取消</button>
+                <button id="confirmModalOk" class="btn btn--primary">确定</button>
             </div>
         </div>
     </div>
@@ -287,68 +296,107 @@
         <div class="modal-box modal-box--wide">
             <div class="modal-head">
                 <h3 id="rulesTitle" class="modal-title">游戏规则</h3>
-                <button class="modal-x" data-close="rulesModal" title="关闭">✕</button>
+                <button class="modal-x" data-close="rulesModal" title="关闭"><svg class="ico"><use href="#i-close"/></svg></button>
             </div>
-            <div class="rules-body">
-                <h4>怎么玩（手机 / 电脑通用）</h4>
+            <div class="tabs" role="tablist" aria-label="规则分类">
+                <button id="tabPlay" role="tab" aria-selected="true" aria-controls="rulesPlay">怎么玩</button>
+                <button id="tabMoves" role="tab" aria-selected="false" aria-controls="rulesMoves" tabindex="-1">走法</button>
+                <button id="tabWin" role="tab" aria-selected="false" aria-controls="rulesWin" tabindex="-1">胜负</button>
+                <button id="tabOnline" role="tab" aria-selected="false" aria-controls="rulesOnline" tabindex="-1">联机</button>
+            </div>
+
+            <div id="rulesPlay" class="rules-body" role="tabpanel" aria-labelledby="tabPlay">
+                <h4>开始一局</h4>
                 <ul>
-                    <li><b>本地</b>：点「新游戏 / 房间状态」→ 选<b>本地对战</b> → 开始，多人轮流在同一台设备上下（一台手机或一台电脑都行）。</li>
-                    <li><b>联机</b>：点「新游戏」→ 选<b>联机对战</b> → <b>创建房间</b>并「复制邀请链接」；朋友<b>打开链接</b>即自动加入（也可在「加入房间」处<b>输入房间号</b>加入）；人到齐后由<b>房主</b>选好模式并点「开始」。</li>
-                    <li><b>下棋</b>：点一下自己的棋子选中（会亮出可走点），再点目标位置落下；电脑上也可<b>按住棋子拖到目标格</b>。</li>
-                    <li><b>手机</b>：窄屏会自动变成<b>单列</b>（棋盘在最上方），按钮加大方便点按；竖屏、横屏都能玩。</li>
+                    <li><b>本地</b>：点「新游戏」→ <b>本地对战</b> → 「开始对局」，大家在同一台手机或电脑上轮流下。</li>
+                    <li><b>联机</b>：点「新游戏」→ <b>联机对战</b> → <b>创建房间</b>，把邀请链接发给朋友；人到齐后由房主点「开始对局」。</li>
+                </ul>
+                <h4>下棋</h4>
+                <ul>
+                    <li>点自己的棋子选中（会亮出可走的位置），再点目标位置落下；电脑上也可以按住棋子拖过去。</li>
+                    <li>行棋顺序：红 → 绿 → 蓝 → 黑。轮到谁，谁的棋子和玩家卡会亮起来。</li>
+                    <li>悔棋可以连点多次，每次都会记入「悔棋记录」。</li>
+                    <li>键盘：方向键移动、回车选子和落子，<b>ESC</b> 取消选择或关闭窗口，<b>Ctrl+Z</b> 悔棋，<b>Ctrl+N</b> 新游戏。</li>
                 </ul>
                 <h4>棋盘</h4>
                 <ul>
-                    <li>10×10 网格；中间横竖各一条“楚河汉界”作为分隔线，河界上不可落子。</li>
-                    <li>四个 5×5 象限：红方（左下）、蓝方（右上）、绿方（右下）、黑方（左上）。</li>
+                    <li>10×10 交叉点，中间横竖各一条“楚河汉界”，河界里不能落子。</li>
+                    <li>四个角各是一家：黑（左上）、蓝（右上）、红（左下）、绿（右下），对角是队友。</li>
+                    <li>记谱用两位数字表示一个点：<code>95</code> 就是第 9 列第 5 行，对应棋盘边上的数字。</li>
                 </ul>
-                <h4>棋子走法</h4>
+                <h4>记录与回放</h4>
                 <ul>
-                    <li><b>帅/将</b>：九宫格内直线走一格，不能出九宫。</li>
-                    <li><b>士/仕</b>：九宫格内斜走一格。</li>
-                    <li><b>相/象</b>：走“田”字，不能过河，象眼被占则不能走。</li>
-                    <li><b>马</b>：走“日”字，蹩马腿时不能走。</li>
-                    <li><b>车</b>：直线任意格，路径上不能有子。</li>
-                    <li><b>炮</b>：直线走；吃子必须隔且仅隔一个子。</li>
-                    <li><b>兵/卒</b>：未过河只能向前走一格；过河后可向前或向两侧走一格，<b>永不后退</b>。每个兵的朝向由初始位置固定，指向相邻的敌人。</li>
+                    <li>「记录」里可以把对局导出成 <code>.xq4</code> 文件，或复制成一段文本；导入后可以逐手查看。</li>
+                    <li>内容若被改动过，校验会失败并拒绝导入。</li>
                 </ul>
-                <h4>特殊说明</h4>
+            </div>
+
+            <div id="rulesMoves" class="rules-body hidden" role="tabpanel" aria-labelledby="tabMoves">
+                <dl class="moves">
+                    <dt><span class="disc" data-player="0">帅</span><span class="disc" data-player="3">将</span></dt>
+                    <dd>在九宫内直走一格，不能出九宫。</dd>
+                    <dt><span class="disc" data-player="0">士</span><span class="disc" data-player="3">仕</span></dt>
+                    <dd>在九宫内斜走一格。</dd>
+                    <dt><span class="disc" data-player="0">相</span><span class="disc" data-player="3">象</span></dt>
+                    <dd>走“田”字，不能过河；田字中心有子时走不了。</dd>
+                    <dt><span class="disc" data-player="0">马</span></dt>
+                    <dd>走“日”字；前方紧挨着有子时（蹩马腿）走不了。</dd>
+                    <dt><span class="disc" data-player="0">车</span></dt>
+                    <dd>直线走任意格，中间不能有子。</dd>
+                    <dt><span class="disc" data-player="0">炮</span></dt>
+                    <dd>直线走；吃子时中间必须正好隔着一个子。</dd>
+                    <dt><span class="disc" data-player="0">兵</span><span class="disc" data-player="3">卒</span></dt>
+                    <dd>过河前只能向前一格；过河后可以向前或向两侧，<b>永不后退</b>。每个兵的朝向开局就固定，指向相邻的敌人。</dd>
+                </dl>
+                <h4>和标准象棋不同的地方</h4>
                 <ul>
-                    <li><b>本变体不采用“将帅照面”规则</b>（标准象棋禁止两将同列无子相隔；本棋盘较小、四将分处四角，故不启用）。</li>
-                    <li><b>被将军不强制应对</b>：被将军时仍可自由走子；若所选走法走完后本方仍/会被将军，会弹窗二次确认（能解将的走法不弹窗）。</li>
-                    <li><b>只有「将/帅被吃」或「困毙（完全无子可动）」才出局</b>，不存在“将死自动出局”。</li>
+                    <li>没有“将帅照面”的限制。</li>
+                    <li><b>被将军时不强制应对</b>；如果走完后自己的将帅仍会被吃，会先提醒你确认。</li>
                 </ul>
+            </div>
+
+            <div id="rulesWin" class="rules-body hidden" role="tabpanel" aria-labelledby="tabWin">
                 <h4>对战模式</h4>
                 <ul>
-                    <li><b>两两组队</b>：红蓝为一队、绿黑为一队，对角线是队友。座位随人数自动分：<b>2 人</b>各控一队 / <b>3 人</b>红蓝这边 2 人 vs 绿 1 人（多出的「黑」<b>整色移除</b>）/ <b>4 人</b>各控一色（2v2）。</li>
-                    <li><b>混战</b>：各自为战，3–4 人；人数不足时的颜色<b>整色移除</b>，吃到最后一人。</li>
-                    <li><b>友伤</b>：开启后允许吃队友的棋子（仅影响吃子，不改胜利条件）。</li>
+                    <li><b>两两组队</b>：红蓝一队、绿黑一队。2 人各控一队；3 人时两人控红蓝、一人控绿（黑方不上场）；4 人各控一色。</li>
+                    <li><b>混战</b>：3–4 人各自为战，打到最后一人；人数不足时多出的颜色不上场。</li>
+                    <li><b>友伤</b>：开启后可以吃队友的棋子，胜利条件不变。</li>
                 </ul>
-                <h4>胜负与排名</h4>
+                <h4>怎样算出局</h4>
                 <ul>
-                    <li><b>吃将任意一方即结束</b>：任意一名玩家出局，对局立即结束，其所属队伍判负。</li>
-                    <li><b>仅剩一队</b>：打到只剩一队（混战则只剩一人）才结束。</li>
-                    <li><b>出局</b>：将/帅被吃、困毙（无子可动）、认输或被房主移出房间，其全部棋子移出棋盘；混战按出局顺序排名第 1–4 名。</li>
-                    <li><b>求和</b>：对局中可点「求和」，本地直接和棋；联机需其余玩家全部同意。</li>
+                    <li>将帅被吃、困毙（一步都走不了）、认输，或被房主移出房间。出局后全部棋子离场。</li>
+                    <li>没有“将死自动出局”，将帅真的被吃掉才算。</li>
                 </ul>
-                <h4>联机</h4>
+                <h4>怎样算赢</h4>
                 <ul>
-                    <li>创建房间后点「复制邀请链接」分享；朋友打开带 <code>?room=</code> 的链接即自动加入；也可<b>输入房间号</b>点「加入房间」。</li>
-                    <li>房主是裁判，其他端会复核每手合法性；房主掉线 20 秒后由仍在线的在座玩家自动接任（观战者不接任；除你之外没有其他在座玩家在线时也不接任，等房主回来），刷新会自动续局。</li>
-                    <li>身份用本机保存的密钥识别（换设备/清缓存会变成新身份）；同一浏览器的两个标签页算同一身份，联机自测请用无痕窗口或另一个浏览器。</li>
-                    <li>被房主踢出的玩家本房间内不能再加入。新旧版本页面互不相通，加入不了时请大家都刷新页面。</li>
-                    <li>有人掉线时名册会显示「（离线）」；<b>90 秒</b>内未重连则<b>自动跳过其回合</b>（跳过不等于淘汰），中途重连会自动回到原座位。</li>
-                    <li><b>预备走子（仅四人联机时）</b>：还没轮到你时，可先点自己的棋子再点目标格（紫色虚线框标注）；轮到你时<b>自动执行</b>，若那时已不合法或会让你被将军则自动取消。<b>ESC</b> 或再点一次起点可手动取消。</li>
+                    <li><b>吃掉任意一方的将帅即结束</b>（默认）：任何一人出局，对局立即结束，他所在的队伍判负。认输和困毙也算。</li>
+                    <li><b>打到仅剩一队</b>：一队全部出局才结束。</li>
+                    <li>混战按出局顺序排名次。</li>
+                    <li>对局中可以「求和」：本地直接和棋，联机需要其他玩家都同意。</li>
                 </ul>
-                <h4>回放</h4>
+            </div>
+
+            <div id="rulesOnline" class="rules-body hidden" role="tabpanel" aria-labelledby="tabOnline">
+                <h4>加入房间</h4>
                 <ul>
-                    <li>可导出为单行编码文件（<code>.xq4</code>，含签名），也可直接复制 / 粘贴回放文本；导入后可逐手查看；<b>内容若被改动过会校验失败、直接拒绝导入</b>。</li>
+                    <li>打开邀请链接会自动加入，也可以输入房间号加入。发链接更稳妥，它带有房主的身份信息，不会连到冒充的人。</li>
+                    <li>新旧版本的页面不能互通，加入不了时请大家都刷新页面。</li>
                 </ul>
-                <h4>操作</h4>
+                <h4>掉线了怎么办</h4>
                 <ul>
-                    <li>点击棋子选中，再点目标位置落子；<b>ESC</b> 取消选择/关弹窗，<b>Ctrl+Z</b> 悔棋，<b>Ctrl+N</b> 对局设置。</li>
-                    <li>「设置」里可切换 <b>深色模式</b> 与 <b>音效</b>（默认开启）；悔棋可连点多次（多步），每次都会记入「悔棋记录」。</li>
-                    <li>记谱用两位数字表示一格（如 <code>95</code> 即第 9 列第 5 行），10×10 下每位都是一位数，故无需分隔符。</li>
+                    <li>刷新页面会自动回到原来的座位。</li>
+                    <li>玩家离线时倒计时暂停，<b>90 秒</b>没回来就跳过他这一回合（不算出局）。</li>
+                    <li>房主掉线 20 秒后，由另一位在线玩家接任。如果除你以外没有别的玩家在线，就等房主回来。</li>
+                </ul>
+                <h4>预备走子（四人联机）</h4>
+                <ul>
+                    <li>还没轮到你时，可以先点自己的棋子和目标位置（紫色虚线框），轮到你时自动走出。</li>
+                    <li>到时候如果走不了，或会让你被将军，就自动取消。<b>ESC</b> 或再点一次棋子可以手动取消。</li>
+                </ul>
+                <h4>身份</h4>
+                <ul>
+                    <li>身份保存在当前浏览器里，换设备或清缓存会变成新玩家；同一浏览器的两个标签页算同一个人。</li>
+                    <li>房主是裁判，可以在「房间」里交换座位或踢人；被踢的玩家不能再进这个房间。</li>
                 </ul>
             </div>
         </div>
@@ -359,46 +407,35 @@
         <div class="modal-box">
             <div class="modal-head">
                 <h3 id="replayTitle" class="modal-title">对局记录</h3>
-                <button class="modal-x" data-close="replayModal" title="关闭">✕</button>
+                <button class="modal-x" data-close="replayModal" title="关闭"><svg class="ico"><use href="#i-close"/></svg></button>
             </div>
-            <div class="online-row">
-                <button id="exportReplayBtn" class="online-btn online-btn--create">导出回放</button>
-                <button id="importReplayBtn" class="online-btn online-btn--join">导入回放</button>
+            <div class="row">
+                <button id="exportReplayBtn" class="btn btn--primary">导出文件</button>
+                <button id="importReplayBtn" class="btn">导入文件</button>
             </div>
             <input id="importReplayInput" type="file" class="hidden">
-            <textarea id="replayText" class="online-input" rows="3" aria-label="回放文本" placeholder="回放文本：复制出去分享，或粘贴到这里导入" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
-            <div class="online-row">
-                <button id="replayCopyBtn" class="online-btn online-btn--create">复制回放文本</button>
-                <button id="replayPasteBtn" class="online-btn online-btn--join">从文本导入</button>
+            <label class="field-label" for="replayText">或者用文本分享</label>
+            <textarea id="replayText" class="input" rows="3" placeholder="复制出去分享，或把收到的文本粘贴到这里" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
+            <div class="row">
+                <button id="replayCopyBtn" class="btn">复制本局</button>
+                <button id="replayPasteBtn" class="btn">从文本导入</button>
             </div>
-            <div class="online-status">导出为单行编码文件 <code>.xq4</code>（含签名，人不可读）；<b>内容被改动过将无法导入</b>。导入后在「移动历史」里列出走法，可点击跳转。</div>
-            <div id="replaySig" class="online-status"></div>
+            <div id="replaySig" class="note"></div>
         </div>
     </div>
 
-    <!-- 结算弹窗（取代原生 alert） -->
+    <!-- 结算弹窗 -->
     <div id="resultModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="resultTitle">
-        <div class="modal-box">
-            <div class="modal-head">
-                <h3 class="modal-title" id="resultTitle">对局结束</h3>
-                <button class="modal-x" data-close="resultModal" title="关闭">✕</button>
-            </div>
-            <div id="resultBody" class="rules-body"></div>
+        <div id="resultBox" class="modal-box modal-box--small result">
+            <button class="modal-x" data-close="resultModal" title="关闭"><svg class="ico"><use href="#i-close"/></svg></button>
+            <h3 id="resultTitle" class="result__title">对局结束</h3>
+            <div id="resultBody"></div>
+            <p id="resultWaiting" class="result__stats hidden">等房主开下一局</p>
             <div class="modal-actions">
-                <button id="resultReplayBtn" class="online-btn online-btn--join">查看对局记录</button>
-                <button class="online-btn online-btn--start" data-close="resultModal">知道了</button>
+                <button id="resultReplayBtn" class="btn">查看记录</button>
+                <button id="resultAgainBtn" class="btn btn--primary"><svg class="ico"><use href="#i-again"/></svg><span>再来一局</span></button>
             </div>
         </div>
-    </div>
-
-    <!-- 回放控制条（回放时显示在底部） -->
-    <div id="replayBar" class="replay-bar hidden">
-        <button id="replayFirstBtn" class="online-btn online-btn--leave">⏮</button>
-        <button id="replayPrevBtn" class="online-btn online-btn--leave">◀</button>
-        <span id="replayStatus" class="online-status"></span>
-        <button id="replayNextBtn" class="online-btn online-btn--leave">▶</button>
-        <button id="replayLastBtn" class="online-btn online-btn--leave">⏭</button>
-        <button id="replayExitBtn" class="online-btn online-btn--start">退出回放</button>
     </div>
 </body>
 </html>

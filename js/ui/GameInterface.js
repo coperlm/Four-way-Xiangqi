@@ -27,9 +27,9 @@ class GameInterface {
      * 初始化界面
      */
     initialize() {
-        this._addTooltips();
         this._wireDialogs();
         this._wireSetup();
+        this._wireTabs();
         this.openSetup(); // 默认不开始，先让玩家设置
     }
 
@@ -108,7 +108,6 @@ class GameInterface {
             modal: $('setupModal'),
             local: $('modeLocalBtn'),
             online: $('modeOnlineBtn'),
-            hint: $('setupModeHint'),
             startLocal: $('startLocalBtn')
         };
         if (this.setupEls.local) this.setupEls.local.addEventListener('click', () => this._setSetupMode('local'));
@@ -117,10 +116,10 @@ class GameInterface {
 
         const bind = (id, fn) => { const el = $(id); if (el) el.addEventListener('click', fn); };
         bind('setupOpenBtn', () => this.openSetup());
-        bind('roomSetupBtn', () => this.openSetup());
         bind('replayOpenBtn', () => this.openReplay());
         bind('rulesOpenBtn', () => this.openRules());
         bind('resultReplayBtn', () => { this.closeModalById('resultModal'); this.openReplay(); });
+        bind('resultAgainBtn', () => this.playAgain());
 
         // 统一：关闭按钮（✕ 或任意带 data-close 的按钮）+ 点击遮罩关闭 + ESC 关闭最上层弹窗
         document.querySelectorAll('[data-close]').forEach(btn => {
@@ -146,6 +145,30 @@ class GameInterface {
         });
     }
 
+    /** 规则窗口的分页：点击或左右方向键切换 */
+    _wireTabs() {
+        const tabs = [...document.querySelectorAll('[role="tab"]')];
+        const select = tab => {
+            for (const t of tabs) {
+                const on = t === tab;
+                t.setAttribute('aria-selected', String(on));
+                t.tabIndex = on ? 0 : -1;
+                document.getElementById(t.getAttribute('aria-controls')).classList.toggle('hidden', !on);
+            }
+            tab.closest('.modal-box').scrollTop = 0;
+        };
+        tabs.forEach((tab, i) => {
+            tab.addEventListener('click', () => select(tab));
+            tab.addEventListener('keydown', e => {
+                const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+                if (!step) return;
+                const next = tabs[(i + step + tabs.length) % tabs.length];
+                select(next);
+                next.focus();
+            });
+        });
+    }
+
     openModal(id) { const m = document.getElementById(id); if (m) m.classList.remove('hidden'); }
     closeModalById(id) { const m = document.getElementById(id); if (m) m.classList.add('hidden'); }
 
@@ -156,14 +179,18 @@ class GameInterface {
         this._setSetupMode(online ? 'online' : this.setupMode || null);
     }
     
-    /**
-     * 主页面「联机对局」卡片：房间进行中或已选择联机时显示
-     */
+    /** 进出房间时切换界面：主页面的联机卡片与聊天、开局窗口变成房间窗口 */
     updateOnlinePanel() {
-        const p = document.getElementById('onlineInfoPanel');
-        if (!p) return;
         const active = !!(window.onlineSession && window.onlineSession.active);
-        p.classList.toggle('hidden', !(active || this.setupMode === 'online'));
+        const show = (id, on) => { const el = document.getElementById(id); if (el) el.classList.toggle('hidden', !on); };
+        const text = (id, value) => { const el = document.getElementById(id); if (el) el.textContent = value; };
+        show('onlineInfoPanel', active);
+        show('chatOpenBtn', active);
+        show('setupModes', !active);
+        // 联机的规则在进房后由房主选，建房前不用管
+        show('setupRulesGroup', active || this.setupMode === 'local');
+        text('setupTitle', active ? '房间' : '开始对局');
+        text('setupOpenLabel', active ? '房间' : '新游戏');
     }
     closeSetup() { this.closeModalById('setupModal'); }
     openReplay() {
@@ -181,23 +208,11 @@ class GameInterface {
         this.setupMode = mode;
         const e = this.setupEls || {};
         const onlineSetup = document.getElementById('onlineSetup');
-        if (e.local) e.local.classList.toggle('active', mode === 'local');
-        if (e.online) e.online.classList.toggle('active', mode === 'online');
+        if (e.local) e.local.setAttribute('aria-pressed', String(mode === 'local'));
+        if (e.online) e.online.setAttribute('aria-pressed', String(mode === 'online'));
         if (e.startLocal) e.startLocal.classList.toggle('hidden', mode !== 'local');
         if (onlineSetup) onlineSetup.classList.toggle('hidden', mode !== 'online');
-        const nameGroup = document.getElementById('nameGroup');
-        if (nameGroup) nameGroup.classList.toggle('hidden', mode !== 'online');
-        // 未选择对局方式前，不展示规则等后续选项
-        const rulesGroup = document.getElementById('setupRulesGroup');
-        if (rulesGroup) rulesGroup.classList.toggle('hidden', !mode);
         this.updateOnlinePanel();
-        if (e.hint) {
-            e.hint.textContent = mode === 'local'
-                ? '本地对战：同一设备轮流操作四个颜色，点“开始本地对局”。'
-                : mode === 'online'
-                    ? '联机对战：创建房间，把「邀请链接」发给朋友加入。'
-                    : '请选择对局方式。';
-        }
     }
 
     /** 续上本地存档：设置窗口让开，直接看棋盘 */
@@ -216,13 +231,13 @@ class GameInterface {
         this.gameEngine.startNewGame();
         this.closeSetup();
     }
-    
-    _addTooltips() {
-        const tooltips = { undoBtn: '撤销上一步移动', surrenderBtn: '认输' };
-        for (const [id, text] of Object.entries(tooltips)) {
-            const el = document.getElementById(id);
-            if (el) el.title = text;
-        }
+
+    /** 结算后按同样的规则再开一局；联机时人数不够就回到房间窗口等人 */
+    playAgain() {
+        this.closeModalById('resultModal');
+        const os = window.onlineSession;
+        if (os && os.active && !os.canStart()) this.openSetup();
+        else this.gameEngine.startNewGame();
     }
 }
 

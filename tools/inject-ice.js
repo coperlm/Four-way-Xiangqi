@@ -145,6 +145,19 @@ async function rotate(servers, domain, secretKey) {
   return servers.map(s => isTurn(s) ? { urls: s.urls, username: body.username, credential: body.password } : s);
 }
 
+/** 把本账期的中继用量写进部署日志，方便留意额度；查不到不影响部署 */
+async function reportUsage(domain, secretKey) {
+  try {
+    const res = await fetch(`https://${domain}/api/v1/turn/current_usage?secretKey=${encodeURIComponent(secretKey)}`,
+      { signal: AbortSignal.timeout(15000) });
+    const { quotaInGB, usageInGB } = await res.json();
+    if (!res.ok) throw new Error();
+    console.log(`[inject-ice] 中继流量：本账期已用 ${usageInGB} GB，额度 ${quotaInGB} GB。`);
+  } catch (e) {
+    console.warn('[inject-ice] 没查到中继用量，可到 Metered 控制台查看。');   // 不打印 e：地址里带着密钥
+  }
+}
+
 async function main() {
   const domain = (process.env.METERED_DOMAIN || '').trim();
   const secretKey = (process.env.METERED_SECRET_KEY || '').trim();
@@ -162,7 +175,10 @@ async function main() {
     fail(`${source.from} 不是合法的 ICE 服务器列表（内容未打印）。`,
       '需要形如 [{ "urls": "turn:host:443", "username": "…", "credential": "…" }] 的数组。');
   }
-  if (domain) servers = await rotate(servers, domain, secretKey);
+  if (domain) {
+    servers = await rotate(servers, domain, secretKey);
+    await reportUsage(domain, secretKey);
+  }
 
   write(servers);
   console.log(`[inject-ice] 已从 ${source.from} 写入 ${servers.length} 条 ICE 服务器 → js/net/turn.json（未打印凭据）`);

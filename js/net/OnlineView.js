@@ -16,7 +16,7 @@ class OnlineView {
             name: $('playerNameInput'), mode: $('modeSelect'), victory: $('victorySelect'), ff: $('friendlyFireCheck'),
             create: $('createRoomBtn'), copy: $('copyInviteBtn'), join: $('joinRoomBtn'), joinInput: $('joinRoomInput'),
             status: $('onlineStatus'), roster: $('onlineRoster'), start: $('startOnlineBtn'), leave: $('leaveRoomBtn'),
-            retry: $('onlineRetryBtn'), chatOpen: $('chatOpenBtn'), chatLog: $('chatLog'), chatInput: $('chatInput'),
+            retry: $('onlineRetryBtn'), chatOpen: $('chatOpenBtn'), chatBadge: $('chatBadge'), chatLog: $('chatLog'), chatInput: $('chatInput'),
             chatSend: $('chatSendBtn'), chatQuick: $('chatQuick'), chatEmoji: $('chatEmoji')
         };
         const on = (el, type, fn) => { if (el) el.addEventListener(type, fn); };
@@ -66,8 +66,8 @@ class OnlineView {
     render() {
         if (typeof document === 'undefined' || !document.getElementById) return;
         this._renderButtons();
-        this._renderRoster();
-        this._renderAdmin();
+        this._renderRoster('onlineRoster', false);
+        this._renderRoster('lobbyRoster', this.session.isHost);
         this._renderLobby();
         this.syncSettings();
     }
@@ -77,72 +77,50 @@ class OnlineView {
         if (!el) return;
         const s = this.session;
         const show = (node, on) => { if (node) node.classList.toggle('hidden', !on); };
-        show(el.leave, s.active);
-        show(el.copy, s.active);
+        show(document.getElementById('roomCard'), s.active);
+        show(document.getElementById('joinRow'), !s.active);
         show(el.create, !s.active);
-        show(el.join, !s.active);
-        show(el.joinInput, !s.active);
-        if (el.create) el.create.disabled = s.active;
-        if (el.join) el.join.disabled = s.active;
+        show(el.leave, s.active);
         show(el.start, s.active && s.isHost);
         show(el.retry, s.active && !s.isHost);
-        if (el.start) el.start.disabled = !s.canStart();
-    }
-
-    _renderRoster() {
-        const s = this.session;
-        const seats = s.active ? s.seatList() : [];
-        for (const id of ['onlineRoster', 'lobbyRoster']) {
-            const box = document.getElementById(id);
-            if (!box) continue;
-            box.textContent = '';
-            const line = text => { const div = document.createElement('div'); div.textContent = text; box.appendChild(div); };
-            if (seats.length && !s.isHost) line(`房间内 ${seats.length} 人`);
-            seats.forEach((seat, i) => {
-                const tags = (seat.key === s.hostKey ? '（房主）' : '') + (seat.key === s.key ? '（你）' : '') + (seat.online ? '' : '（离线）');
-                line(`#${i + 1} ${seat.name || `玩家${i + 1}`} ${tags} — ${this._roleOf(seat)}`);
-            });
+        if (el.start) {
+            el.start.disabled = !s.canStart();
+            el.start.textContent = s.inProgress() ? '对局进行中' : '开始对局';
         }
     }
 
-    _roleOf(seat) {
-        return seat.colors.length ? seat.colors.map(c => Config.PLAYER_COLORS[c].name).join('+') : '待分配';
-    }
-
-    _renderAdmin() {
-        const box = document.getElementById('roomAdmin');
+    /** 名册：每人一行，颜色圆点 + 昵称 + 身份；manage 为真时（房主的房间窗口）附带交换与踢出 */
+    _renderRoster(id, manage) {
+        const box = document.getElementById(id);
         if (!box) return;
         const s = this.session;
-        box.textContent = '';
-        box.classList.toggle('hidden', !(s.active && s.isHost));
-        if (!s.active || !s.isHost) return;
-        const canSwap = !s.inProgress();
-        const button = (label, cls, fn) => {
-            const b = document.createElement('button');
-            b.type = 'button'; b.className = cls; b.textContent = label;
+        const make = (tag, className, text = '') => {
+            const node = document.createElement(tag);
+            node.className = className;
+            node.textContent = text;
+            return node;
+        };
+        const button = (label, className, fn) => {
+            const b = make('button', className, label);
+            b.type = 'button';
             b.addEventListener('click', fn);
             return b;
         };
-        s.seatList().forEach((seat, i) => {
-            if (seat.key === s.key) return;
-            const row = document.createElement('div');
-            row.className = 'admin-row';
-            const name = document.createElement('span');
-            name.className = 'admin-name';
-            name.textContent = `#${i + 1} ${seat.name || `玩家${i + 1}`} ${seat.online ? '' : '（离线）'} — ${this._roleOf(seat)}`;
-            row.appendChild(name);
-            if (canSwap) row.appendChild(button('交换', 'mini-btn', () => s.swapWithHost(seat.key)));
-            row.appendChild(button('踢出', 'mini-btn mini-btn--danger', () => {
-                Utils.confirmModal(`确定把「${seat.name || '该玩家'}」踢出房间吗？`).then(ok => { if (ok) s.kickParticipant(seat.key); });
-            }));
-            box.appendChild(row);
-        });
-        if (!box.firstChild) {
-            const empty = document.createElement('div');
-            empty.className = 'admin-empty';
-            empty.textContent = '（暂无其他玩家）';
-            box.appendChild(empty);
-        }
+        box.replaceChildren(...(s.active ? s.seatList() : []).map((seat, i) => {
+            const row = make('div', 'roster__row' + (seat.online ? '' : ' roster__row--away'));
+            const dots = make('span', 'roster__dots');
+            dots.append(...(seat.colors.length ? seat.colors.map(c => make('i', `p${c}`)) : [make('i', 'none')]));
+            const colors = seat.colors.map(c => Config.PLAYER_COLORS[c].name).join('、');
+            const role = [colors || (s.started ? '观战' : ''), seat.key === s.hostKey && '房主', seat.key === s.key && '你', !seat.online && '离线'];
+            row.append(dots, make('span', 'roster__name', seat.name || `玩家${i + 1}`), make('span', 'roster__role', role.filter(Boolean).join(' · ')));
+            if (manage && seat.key !== s.key) {
+                if (!s.inProgress()) row.append(button('换座', 'btn', () => s.swapWithHost(seat.key)));
+                row.append(button('踢出', 'btn btn--danger', () => {
+                    Utils.confirmModal(`确定把「${seat.name || '该玩家'}」踢出房间吗？`).then(ok => { if (ok) s.kickParticipant(seat.key); });
+                }));
+            }
+            return row;
+        }));
     }
 
     _renderLobby() {
@@ -153,14 +131,21 @@ class OnlineView {
         if (!hint) return;
         const lobby = s.lobbyHint();
         hint.textContent = lobby.text;
-        hint.className = 'online-status' + (lobby.error ? ' online-status--error' : '');
+        hint.className = 'note' + (lobby.error ? ' note--error' : '');
     }
 
     setStatus(text, kind) {
         const node = this.el && this.el.status;
         if (!node) return;
+        const className = 'note' + (kind === 'error' ? ' note--error' : '');
         node.textContent = text;
-        node.className = 'online-status ' + (kind === 'error' ? 'online-status--error' : kind === 'ok' ? 'online-status--ok' : '');
+        node.className = className;
+        if (this.session.active) return;
+        // 还没进房（或刚离开）：主页面的联机卡片是收起的，写到开局窗口里
+        const hint = document.getElementById('lobbyHint');
+        hint.textContent = text === '未联机' ? '' : text;
+        hint.className = className;
+        if (kind === 'error') Utils.showMessage(text, 'error');
     }
 
     notify(text) {
@@ -170,9 +155,9 @@ class OnlineView {
 
     copyInvite() {
         const text = `${location.origin}${location.pathname}${this.session.inviteQuery()}`;
-        const manual = () => this.setStatus(`请手动复制邀请链接：${text}`, 'ok');
+        const manual = () => Utils.confirmModal(`请手动复制邀请链接：\n${text}`, '好', '关闭');
         if (navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText(text).then(() => this.setStatus(`邀请链接已复制：${text}`, 'ok')).catch(manual);
+            navigator.clipboard.writeText(text).then(() => Utils.showMessage('邀请链接已复制，发给朋友即可加入', 'success')).catch(manual);
         } else manual();
     }
 
@@ -235,7 +220,7 @@ class OnlineView {
         const log = this.el && this.el.chatLog;
         if (!log) return;
         const line = document.createElement('div');
-        line.className = 'chat-line ' + (color === null ? '' : Config.PLAYER_COLORS[color].color);
+        line.className = 'chat-line' + (color === null ? '' : ` p${color}`);
         const who = document.createElement('b');
         who.textContent = name;
         line.append(who, `：${text}`);
@@ -253,8 +238,11 @@ class OnlineView {
     }
 
     _updateChatButton() {
-        const b = this.el && this.el.chatOpen;
-        if (b) b.textContent = this.unread ? `聊天 (${this.unread})` : '聊天';
+        const badge = this.el && this.el.chatBadge;
+        if (!badge) return;
+        badge.textContent = this.unread > 9 ? '9+' : String(this.unread);
+        badge.classList.toggle('hidden', !this.unread);
+        this.el.chatOpen.setAttribute('aria-label', this.unread ? `聊天，${this.unread} 条未读` : '聊天');
     }
 }
 

@@ -55,6 +55,7 @@ class ChessGameApp {
             const os = window.onlineSession;
             const resumed = os && os.resumeIfAny && os.resumeIfAny();
             const joined = !resumed && os && os.autoJoinFromUrl && os.autoJoinFromUrl();
+            if (joined) this.gameInterface._setSetupMode('online');   // 连接进度显示在联机这一页
             if (!resumed && !joined) this.checkAutoSavedGame();
             
         } catch (error) {
@@ -91,21 +92,14 @@ class ChessGameApp {
      */
     handleInitializationError(error) {
         const errorContainer = document.createElement('div');
-        errorContainer.className = 'fixed inset-0 bg-red-50 flex items-center justify-center p-4';
-        
+        errorContainer.className = 'fatal';
         errorContainer.innerHTML = `
-            <div class="bg-white rounded-lg shadow-lg p-6 max-w-md text-center">
-                <div class="text-red-600 text-6xl mb-4">⚠️</div>
-                <h2 class="text-xl font-bold text-red-800 mb-2">游戏加载失败</h2>
-                <p class="text-red-600 mb-4">抱歉，游戏无法正常启动。</p>
-                <p class="init-error-detail text-sm text-gray-600 mb-4"></p>
-                <button type="button" class="bg-red-500 text-white px-4 py-2 rounded hover:bg-red-600 transition-colors">
-                    重新加载页面
-                </button>
-            </div>
+            <h2>游戏无法启动</h2>
+            <p class="note"></p>
+            <button type="button" class="btn btn--primary">重新加载页面</button>
         `;
         // 不依赖 Utils：加载失败的脚本可能正是它
-        errorContainer.querySelector('.init-error-detail').textContent = `错误信息：${error?.message || '未知错误'}`;
+        errorContainer.querySelector('.note').textContent = `错误信息：${error?.message || '未知错误'}`;
         errorContainer.querySelector('button').addEventListener('click', () => location.reload());
         
         document.body.appendChild(errorContainer);

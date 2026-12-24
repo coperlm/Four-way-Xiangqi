@@ -18,8 +18,7 @@ class GameEngine {
         this._timerId = null;
         this._resultTimer = null;
         this._ended = false;
-        this._historyList = null;     // “移动历史”面板里已有的行
-        this._trayHtml = '';
+        this._historyList = null;     // “走子记录”面板里已有的行
 
         this.bindEvents();
         this.updateUI();
@@ -27,6 +26,9 @@ class GameEngine {
 
     get online() { return !!(this.session && this.session.active); }
     get replaying() { return !!(this.replay && this.replay.active); }
+
+    /** 画面上显示的局面：回放时是回放到的那一手 */
+    get shown() { return (this.replaying && this.replay.replayState) || this.gameState; }
 
     /** 当前是否允许悔棋/认输/求和等实时对局操作 */
     canAct() { return !this.replaying && this.gameState.gamePhase === 'playing'; }
@@ -159,11 +161,9 @@ class GameEngine {
     }
 
     announceMove(fx) {
-        const last = this.gameState.getLastMove();
-        if (last) {
-            const mine = !this.online || this.session.myColors.includes(last.player);
-            Utils.showMessage(Notation.format(last), mine ? 'success' : 'info');
-        }
+        // 画面上有落点标记和走子记录，不再弹提示；读屏仍要念出来
+        const live = document.getElementById('moveLive');
+        if (live) live.textContent = Notation.format(this.gameState.getLastMove());
         if (window.sound) window.sound.play(fx.captured ? 'capture' : 'move');
     }
 
@@ -291,35 +291,49 @@ class GameEngine {
     }
 
     showGameResult() {
+        const box = document.getElementById('resultBox');
+        if (!box) return;
         const gs = this.gameState;
-        const winner = gs.winner;
-        let title = '对局结束';
-        if (gs.isDraw) title = '和棋';
-        else if (winner === 'TEAM1') title = '红蓝队获胜';
-        else if (winner === 'TEAM2') title = '绿黑队获胜';
-        else if (typeof winner === 'number') title = `${Config.PLAYER_COLORS[winner].name}获胜`;
+        const colorsOf = side => Config.TEAMS[side] || [side];
+        const nameOf = side => Config.TEAM_NAMES[side] || Config.PLAYER_COLORS[side].name;
+        const won = gs.winner !== null && !gs.isDraw;
+        const make = (tag, className, text = '') => {
+            const node = document.createElement(tag);
+            node.className = className;
+            node.textContent = text;
+            return node;
+        };
 
-        const el = id => document.getElementById(id);
-        const t = el('resultTitle'), b = el('resultBody');
-        if (t) t.textContent = title;
-        if (b) {
-            let html = '';
-            if (gs.ranking && gs.ranking.length) {
-                html += '<h4>排名</h4><ol>' + gs.ranking.map(k => `<li>${Utils.escapeHtml(this._rankLabel(k))}</li>`).join('') + '</ol>';
-            }
-            html += `<div>总回合数：${gs.turn - 1}</div>`;
-            html += `<div>游戏时长：${Utils.escapeHtml(this.getGameDuration())}</div>`;
-            b.innerHTML = html;
-        }
-        const rb = el('resultReplayBtn');
-        if (rb) rb.classList.toggle('hidden', !gs.moveHistory.length);
+        document.getElementById('resultTitle').textContent = gs.isDraw ? '和棋' : won ? `${nameOf(gs.winner)}获胜` : '对局结束';
+        if (won) box.style.setProperty('--win', `var(--p${colorsOf(gs.winner)[0]})`);
+        else box.style.removeProperty('--win');
+
+        const list = make('ol', 'ranking');
+        (gs.ranking || []).forEach((side, i) => {
+            const row = make('li', '');
+            row.append(make('i', '', String(i + 1)), ...colorsOf(side).map(color => {
+                const disc = make('span', 'disc', Config.PIECE_NAMES[color].king);
+                disc.dataset.player = color;
+                return disc;
+            }));
+            const players = this.online ? this.session.seatList().filter(s => s.colors.some(c => colorsOf(side).includes(c))) : [];
+            row.append(make('span', '', [nameOf(side), players.map(s => s.name).join('、')].filter(Boolean).join(' · ')));
+            list.append(row);
+        });
+        document.getElementById('resultBody').replaceChildren(list,
+            make('p', 'result__stats', `共 ${gs.turn - 1} 回合 · 用时 ${this.getGameDuration()}`));
+        document.getElementById('resultReplayBtn').classList.toggle('hidden', !gs.moveHistory.length);
+        this.updateResultActions();
         if (window.gameInterface) window.gameInterface.openModal('resultModal');
     }
 
-    _rankLabel(key) {
-        if (key === 'TEAM1') return '红蓝队';
-        if (key === 'TEAM2') return '绿黑队';
-        return Config.PLAYER_COLORS[key].name;
+    /** 只有房主能开下一局；结算窗口开着时房主可能换人，所以随界面刷新 */
+    updateResultActions() {
+        const again = document.getElementById('resultAgainBtn');
+        if (!again) return;
+        const waiting = this.online && !this.session.isHost;
+        again.classList.toggle('hidden', waiting);
+        document.getElementById('resultWaiting').classList.toggle('hidden', !waiting);
     }
 
     getGameDuration() {
@@ -330,11 +344,10 @@ class GameEngine {
 
     // ================= 界面 =================
     updateUI() {
-        this.updateCurrentPlayerDisplay();
         this.updateGameStatus();
-        this.updatePieceCount();
-        this.updateCapturedTray();
+        this.updateSeats();
         this.updateButtons();
+        this.updateResultActions();
         this.updateBoardEnabled();
         this.updateTurnTimer();
     }
@@ -398,28 +411,51 @@ class GameEngine {
         if (!this.replaying) this.boardRenderer.setEnabled(this.gameState.gamePhase === 'playing');
     }
 
-    updateCurrentPlayerDisplay() {
-        const el = document.getElementById('currentPlayer');
-        if (!el) return;
-        const player = this.gameState.currentPlayer;
-        el.textContent = Config.PLAYER_COLORS[player].name;
-        const pill = document.getElementById('turnPill');
-        if (pill) pill.dataset.p = String(player);   // 胶囊按行棋方着色（CSS [data-p]）
-    }
-
+    /** 顶栏：轮到谁、第几回合 */
     updateGameStatus() {
         const el = document.getElementById('gameStatus');
         if (!el) return;
-        const phase = this.gameState.gamePhase;
-        el.textContent = phase === 'ready' ? '等待开始（点击『新游戏』）'
-            : phase === 'playing' ? `第${this.gameState.turn}回合` : '游戏结束';
+        const { gamePhase, currentPlayer, turn } = this.gameState;
+        const playing = gamePhase === 'playing' && !this.replaying;
+        const pill = document.getElementById('turnPill');
+        pill.classList.toggle('hidden', !playing);
+        pill.dataset.p = String(currentPlayer);
+        document.getElementById('currentPlayer').textContent = Config.PLAYER_COLORS[currentPlayer].name;
+        el.textContent = this.replaying ? '回放中' : playing ? `第${turn}回合` : gamePhase === 'ready' ? '未开始' : '对局结束';
     }
 
-    updatePieceCount() {
-        ['red', 'blue', 'green', 'black'].forEach((color, index) => {
-            const el = document.getElementById(`${color}Pieces`);
-            if (el) el.textContent = this.gameState.pieceCounts[index];
-        });
+    /** 四张玩家卡：昵称、状态、剩余与被吃棋子、是否轮到他 */
+    updateSeats() {
+        const gs = this.shown;
+        const players = this.online && gs === this.gameState ? this.session.seatList() : [];
+        const lost = [[], [], [], []];
+        for (const m of gs.moveHistory) if (m.captured) lost[m.captured.player].unshift(m.captured.type);
+
+        for (let p = 0; p < 4; p++) {
+            const seat = document.getElementById(`seat${p}`);
+            if (!seat) return;
+            const owner = players.find(s => s.colors.includes(p));
+            const mine = !!owner && owner.key === this.session.key;
+            const absent = gs.outOfPlay.includes(p);
+            const out = !absent && !gs.pieceCounts[p];
+            const color = Config.PLAYER_COLORS[p].name;
+            const set = (part, text) => {
+                const el = seat.querySelector(`.seat__${part}`);
+                if (el.textContent !== text) el.textContent = text;
+            };
+            set('name', (owner && owner.name) || color);
+            set('tag', absent ? '未上场' : out ? '出局' : mine ? '你' : owner && !owner.online ? '离线' : '');
+            set('team', owner ? color : gs.rules.mode === Config.MODES.TEAM ? Config.TEAM_NAMES[Config.TEAMS.TEAM1.includes(p) ? 'TEAM1' : 'TEAM2'] : '');
+            set('count', `${gs.pieceCounts[p]} 子`);
+            const glyphs = lost[p].map(type => Config.PIECE_NAMES[p][type]).join('');
+            if (seat.dataset.lost !== glyphs) {
+                seat.dataset.lost = glyphs;
+                seat.querySelector('.seat__lost').innerHTML = [...glyphs].map(g => `<span>${g}</span>`).join('');
+            }
+            seat.classList.toggle('seat--mine', mine);
+            seat.classList.toggle('seat--out', absent || out);
+            seat.classList.toggle('seat--active', gs.gamePhase === 'playing' && gs.currentPlayer === p);
+        }
     }
 
     updateButtons() {
@@ -444,12 +480,12 @@ class GameEngine {
             node.textContent = text;
             return node;
         };
-        const line = (m, extra, prefix) => make('div', `text-sm ${extra}${Config.PLAYER_COLORS[m.player].color}`, prefix + Notation.format(m));
+        const line = (m, extra, prefix) => make('div', `move-line p${m.player}${extra}`, prefix + Notation.format(m));
 
         let list = this._historyList;
         if (!list || list.empty.parentNode !== el) {   // 首次显示，或刚退出回放（回放借用同一个面板）
             list = this._historyList = {
-                empty: make('p', 'text-gray-500 text-sm', '暂无移动记录'),
+                empty: make('p', 'move-empty', '还没有走子'),
                 undoHead: make('div', 'move-subhead', '悔棋记录'),
                 rows: [], undoRows: [], lastUndo: undefined
             };
@@ -468,25 +504,12 @@ class GameEngine {
         if (list.lastUndo !== lastUndo) {
             list.lastUndo = lastUndo;
             list.undoRows.forEach(node => node.remove());
-            list.undoRows = undos.map(m => line(m, 'move-line--undo ', '↩ ')).reverse();
+            list.undoRows = undos.map(m => line(m, ' move-line--undo', '↩ ')).reverse();
             list.undoHead.after(...list.undoRows);
         }
         list.undoHead.classList.toggle('hidden', !undos.length);
         list.empty.classList.toggle('hidden', moves.length + undos.length > 0);
-        el.scrollTop = 0;
-    }
-
-    /** 吃子托盘：由走子历史派生，按被吃方颜色分组 */
-    updateCapturedTray() {
-        const el = document.getElementById('capturedTray');
-        if (!el) return;
-        const byPlayer = [[], [], [], []];
-        for (const m of this.gameState.moveHistory) if (m.captured) byPlayer[m.captured.player].push(m.captured.type);
-        const html = byPlayer.map((types, p) => types.length
-            ? `<div class="cap-row"><span class="cap-label">${Config.PLAYER_COLORS[p].name}被吃</span>`
-              + types.map(t => `<span class="cap cap--${p}">${Config.PIECE_NAMES[p][t]}</span>`).join('') + '</div>'
-            : '').join('');
-        if (html !== this._trayHtml) el.innerHTML = this._trayHtml = html;
+        el.scrollTop = el.scrollLeft = 0;
     }
 
     handleKeyPress(e) {

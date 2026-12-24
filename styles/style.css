@@ -1,988 +1,462 @@
-/*
-! tailwindcss v3.4.17 | MIT License | https://tailwindcss.com
-*/
+/* 四人象棋：全部样式。颜色、圆角、节奏都走下面的变量，深色模式与棋盘皮肤只改变量。 */
 
-/*
-1. Prevent padding and border from affecting element width. (https://github.com/mozdevs/cssremedy/issues/4)
-2. Allow adding a border to an element by just adding a border-width. (https://github.com/tailwindcss/tailwindcss/pull/116)
-*/
+/* 棋子与标题用字的子集（霞鹜文楷，OFL 授权，见 assets/fonts/OFL.txt）；换字时要重新生成，方法见 README */
+@font-face{ font-family:"Chess Kai"; src:url("../assets/fonts/chess-kai.woff2") format("woff2"); font-display:swap; }
 
-*,
-::before,
-::after {
-  box-sizing: border-box;
-  /* 1 */
-  border-width: 0;
-  /* 2 */
-  border-style: solid;
-  /* 2 */
-  border-color: #e5e7eb;
-  /* 2 */
-}
-
-/*
-1. Use a consistent sensible line-height in all browsers.
-2. Prevent adjustments of font size after orientation changes in iOS.
-3. Use a more readable tab size.
-4. Use the user's configured `sans` font-family by default.
-5. Use the user's configured `sans` font-feature-settings by default.
-6. Use the user's configured `sans` font-variation-settings by default.
-7. Disable tap highlights on iOS
-*/
-
-html,
-:host {
-  line-height: 1.5;
-  /* 1 */
-  -webkit-text-size-adjust: 100%;
-  /* 2 */
-  -moz-tab-size: 4;
-  /* 3 */
-  -o-tab-size: 4;
-     tab-size: 4;
-  /* 3 */
-  font-family: ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
-  /* 4 */
-  font-feature-settings: normal;
-  /* 5 */
-  font-variation-settings: normal;
-  /* 6 */
-  -webkit-tap-highlight-color: transparent;
-  /* 7 */
-}
-
-/*
-1. Remove the margin in all browsers.
-2. Inherit line-height from `html` so users can set them as a class directly on the `html` element.
-*/
-
-body {
-  margin: 0;
-  /* 1 */
-  line-height: inherit;
-  /* 2 */
-}
-
-/*
-1. Add the correct height in Firefox.
-2. Correct the inheritance of border color in Firefox. (https://bugzilla.mozilla.org/show_bug.cgi?id=190655)
-3. Ensure horizontal rules are visible by default.
-*/
-
-hr {
-  height: 0;
-  /* 1 */
-  color: inherit;
-  /* 2 */
-  border-top-width: 1px;
-  /* 3 */
-}
-
-/*
-Add the correct text decoration in Chrome, Edge, and Safari.
-*/
-
-abbr:where([title]) {
-  -webkit-text-decoration: underline dotted;
-          text-decoration: underline dotted;
-}
-
-/*
-Remove the default font size and weight for headings.
-*/
-
-h1,
-h2,
-h3,
-h4,
-h5,
-h6 {
-  font-size: inherit;
-  font-weight: inherit;
-}
-
-/*
-Reset links to optimize for opt-in styling instead of opt-out.
-*/
-
-a {
-  color: inherit;
-  text-decoration: inherit;
-}
-
-/*
-Add the correct font weight in Edge and Safari.
-*/
-
-b,
-strong {
-  font-weight: bolder;
-}
-
-/*
-1. Use the user's configured `mono` font-family by default.
-2. Use the user's configured `mono` font-feature-settings by default.
-3. Use the user's configured `mono` font-variation-settings by default.
-4. Correct the odd `em` font sizing in all browsers.
-*/
-
-code,
-kbd,
-samp,
-pre {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
-  /* 1 */
-  font-feature-settings: normal;
-  /* 2 */
-  font-variation-settings: normal;
-  /* 3 */
-  font-size: 1em;
-  /* 4 */
-}
-
-/*
-Add the correct font size in all browsers.
-*/
-
-small {
-  font-size: 80%;
-}
-
-/*
-Prevent `sub` and `sup` elements from affecting the line height in all browsers.
-*/
-
-sub,
-sup {
-  font-size: 75%;
-  line-height: 0;
-  position: relative;
-  vertical-align: baseline;
-}
-
-sub {
-  bottom: -0.25em;
-}
-
-sup {
-  top: -0.5em;
-}
-
-/*
-1. Remove text indentation from table contents in Chrome and Safari. (https://bugs.chromium.org/p/chromium/issues/detail?id=999088, https://bugs.webkit.org/show_bug.cgi?id=201297)
-2. Correct table border color inheritance in all Chrome and Safari. (https://bugs.chromium.org/p/chromium/issues/detail?id=935729, https://bugs.webkit.org/show_bug.cgi?id=195016)
-3. Remove gaps between table borders by default.
-*/
-
-table {
-  text-indent: 0;
-  /* 1 */
-  border-color: inherit;
-  /* 2 */
-  border-collapse: collapse;
-  /* 3 */
-}
-
-/*
-1. Change the font styles in all browsers.
-2. Remove the margin in Firefox and Safari.
-3. Remove default padding in all browsers.
-*/
-
-button,
-input,
-optgroup,
-select,
-textarea {
-  font-family: inherit;
-  /* 1 */
-  font-feature-settings: inherit;
-  /* 1 */
-  font-variation-settings: inherit;
-  /* 1 */
-  font-size: 100%;
-  /* 1 */
-  font-weight: inherit;
-  /* 1 */
-  line-height: inherit;
-  /* 1 */
-  letter-spacing: inherit;
-  /* 1 */
-  color: inherit;
-  /* 1 */
-  margin: 0;
-  /* 2 */
-  padding: 0;
-  /* 3 */
-}
-
-/*
-Remove the inheritance of text transform in Edge and Firefox.
-*/
-
-button,
-select {
-  text-transform: none;
-}
-
-/*
-1. Correct the inability to style clickable types in iOS and Safari.
-2. Remove default button styles.
-*/
-
-button,
-input:where([type='button']),
-input:where([type='reset']),
-input:where([type='submit']) {
-  -webkit-appearance: button;
-  /* 1 */
-  background-color: transparent;
-  /* 2 */
-  background-image: none;
-  /* 2 */
-}
-
-/*
-Use the modern Firefox focus style for all focusable elements.
-*/
-
-:-moz-focusring {
-  outline: auto;
-}
-
-/*
-Remove the additional `:invalid` styles in Firefox. (https://github.com/mozilla/gecko-dev/blob/2f9eacd9d3d995c937b4251a5557d95d494c9be1/layout/style/res/forms.css#L728-L737)
-*/
-
-:-moz-ui-invalid {
-  box-shadow: none;
-}
-
-/*
-Add the correct vertical alignment in Chrome and Firefox.
-*/
-
-progress {
-  vertical-align: baseline;
-}
-
-/*
-Correct the cursor style of increment and decrement buttons in Safari.
-*/
-
-::-webkit-inner-spin-button,
-::-webkit-outer-spin-button {
-  height: auto;
-}
-
-/*
-1. Correct the odd appearance in Chrome and Safari.
-2. Correct the outline style in Safari.
-*/
-
-[type='search'] {
-  -webkit-appearance: textfield;
-  /* 1 */
-  outline-offset: -2px;
-  /* 2 */
-}
-
-/*
-Remove the inner padding in Chrome and Safari on macOS.
-*/
-
-::-webkit-search-decoration {
-  -webkit-appearance: none;
-}
-
-/*
-1. Correct the inability to style clickable types in iOS and Safari.
-2. Change font properties to `inherit` in Safari.
-*/
-
-::-webkit-file-upload-button {
-  -webkit-appearance: button;
-  /* 1 */
-  font: inherit;
-  /* 2 */
-}
-
-/*
-Add the correct display in Chrome and Safari.
-*/
-
-summary {
-  display: list-item;
-}
-
-/*
-Removes the default spacing and border for appropriate elements.
-*/
-
-blockquote,
-dl,
-dd,
-h1,
-h2,
-h3,
-h4,
-h5,
-h6,
-hr,
-figure,
-p,
-pre {
-  margin: 0;
-}
-
-fieldset {
-  margin: 0;
-  padding: 0;
-}
-
-legend {
-  padding: 0;
-}
-
-ol,
-ul,
-menu {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-
-/*
-Reset default styling for dialogs.
-*/
-
-dialog {
-  padding: 0;
-}
-
-/*
-Prevent resizing textareas horizontally by default.
-*/
-
-textarea {
-  resize: vertical;
-}
-
-/*
-1. Reset the default placeholder opacity in Firefox. (https://github.com/tailwindlabs/tailwindcss/issues/3300)
-2. Set the default placeholder color to the user's configured gray 400 color.
-*/
-
-input::-moz-placeholder, textarea::-moz-placeholder {
-  opacity: 1;
-  /* 1 */
-  color: #9ca3af;
-  /* 2 */
-}
-
-input::placeholder,
-textarea::placeholder {
-  opacity: 1;
-  /* 1 */
-  color: #9ca3af;
-  /* 2 */
-}
-
-/*
-Set the default cursor for buttons.
-*/
-
-button,
-[role="button"] {
-  cursor: pointer;
-}
-
-/*
-Make sure disabled buttons don't get the pointer cursor.
-*/
-
-:disabled {
-  cursor: default;
-}
-
-/*
-1. Make replaced elements `display: block` by default. (https://github.com/mozdevs/cssremedy/issues/14)
-2. Add `vertical-align: middle` to align replaced elements more sensibly by default. (https://github.com/jensimmons/cssremedy/issues/14#issuecomment-634934210)
-   This can trigger a poorly considered lint error in some tools but is included by design.
-*/
-
-img,
-svg,
-video,
-canvas,
-audio,
-iframe,
-embed,
-object {
-  display: block;
-  /* 1 */
-  vertical-align: middle;
-  /* 2 */
-}
-
-/*
-Constrain images and videos to the parent width and preserve their intrinsic aspect ratio. (https://github.com/mozdevs/cssremedy/issues/14)
-*/
-
-img,
-video {
-  max-width: 100%;
-  height: auto;
-}
-
-/* Make elements with the HTML hidden attribute stay hidden by default */
-
-[hidden]:where(:not([hidden="until-found"])) {
-  display: none;
-}
-
-/* ===================== 实际用到的工具类（原 Tailwind 编译产物的子集） ===================== */
-.container{ width:100%; }
-@media (min-width:640px){ .container{ max-width:640px; } }
-@media (min-width:768px){ .container{ max-width:768px; } }
-@media (min-width:1024px){ .container{ max-width:1024px; } }
-@media (min-width:1280px){ .container{ max-width:1280px; } }
-@media (min-width:1536px){ .container{ max-width:1536px; } }
-
-.fixed{ position:fixed; }
-.relative{ position:relative; }
-.inset-0{ inset:0; }
-.mx-auto{ margin-left:auto; margin-right:auto; }
-.mb-2{ margin-bottom:.5rem; }
-.mb-4{ margin-bottom:1rem; }
-.mt-4{ margin-top:1rem; }
-.flex{ display:flex; }
-.flex-col{ flex-direction:column; }
-.items-center{ align-items:center; }
-.justify-center{ justify-content:center; }
-.gap-8{ gap:2rem; }
-.min-h-screen{ min-height:100vh; }
-.max-w-md{ max-width:28rem; }
-.overflow-y-auto{ overflow-y:auto; }
-.rounded{ border-radius:.25rem; }
-.rounded-lg{ border-radius:.5rem; }
-.shadow-lg{ box-shadow:0 10px 15px -3px rgb(0 0 0 / .1), 0 4px 6px -4px rgb(0 0 0 / .1); }
-.bg-white{ background-color:#fff; }
-.bg-red-50{ background-color:#fef2f2; }
-.bg-red-500{ background-color:#dc2626; }
-.bg-blue-500{ background-color:#2563eb; }
-.bg-green-500{ background-color:#15803d; }
-.bg-yellow-500{ background-color:#a16207; }
-.hover\:bg-red-600:hover{ background-color:#b91c1c; }
-.transition-colors{ transition:color .15s, background-color .15s, border-color .15s; }
-.p-4{ padding:1rem; }
-.p-6{ padding:1.5rem; }
-.px-4{ padding-left:1rem; padding-right:1rem; }
-.py-2{ padding-top:.5rem; padding-bottom:.5rem; }
-.text-center{ text-align:center; }
-.text-sm{ font-size:.875rem; line-height:1.25rem; }
-.text-xl{ font-size:1.25rem; line-height:1.75rem; }
-.text-6xl{ font-size:3.75rem; line-height:1; }
-.font-bold{ font-weight:700; }
-.text-white{ color:#fff; }
-.text-red-800{ color:#991b1b; }
-.text-gray-500{ color:#6b7280; }
-.text-gray-600{ color:#4b5563; }
-/* 四色文字（移动历史 / 聊天）：跟随主题变量，深浅两套底色上都可读 */
-.text-red-600{ color:var(--red); }
-.text-blue-600{ color:var(--blue); }
-.text-green-600{ color:var(--green); }
-.text-gray-800{ color:var(--black); }
-
-@media (min-width:1024px){
-  .lg\:flex-row{ flex-direction:row; }
-  .lg\:w-1\/4{ width:25%; }
-  .lg\:w-2\/4{ width:50%; }
-}
-
-/* ===================== 主题：木质棋盘 + 四色 ===================== */
+/* ===================== 变量 ===================== */
 :root{
-  --bg:#f4efe6; --ink:#2a2622; --muted:#6b6259;
-  --walnut:#4a2b16; --walnut-2:#6b3e1f;
-  --board-a:#f3d9a8; --board-b:#eccf95; --board-frame:#7a4a1e;
-  --grain:rgba(120,80,30,.055);
-  --red:#b23b2e; --blue:#2c5d9f; --green:#1f7a55; --black:#33302c;
-  --accent:#0f766e;
-  --card-r:14px; --btn-r:11px;
-  --shadow:0 6px 18px -6px rgba(60,40,20,.35), 0 2px 6px -2px rgba(60,40,20,.2);
+  color-scheme:light;
+  --kai:"Chess Kai","KaiTi","STKaiti","Kaiti SC",serif;
+  /* 界面 */
+  --bg:#ede2cf; --bg-2:#e2d3ba; --surface:#fffaf0; --surface-2:#f6ecda; --ink:#2b2119; --muted:#6f5e4a;
+  --line:rgba(96,62,28,.2); --primary:#6b3e1f; --primary-2:#553016; --on-primary:#fff6e4;
+  --danger:#a8281f; --ok:#1d6b45; --focus:#1f5fbf;
+  --p0:#a8281f; --p1:#1d4f9e; --p2:#12684a; --p3:#2b2622;
+  /* 棋盘（木色） */
+  --board-a:#f0d3a0; --board-b:#dfb87a; --frame-a:#7d4b24; --frame-b:#4f2c13; --board-line:rgba(76,42,14,.72); --board-hi:rgba(255,246,220,.5);
+  --grain:.9; --grain-filter:none;
+  --disc-a:#fffaf0; --disc-b:#f5e3bf; --disc-c:#dcbf8a; --disc-edge:#a67c43;
+  --turn:#d97706; --mine:#0f8a5f; --mark:#d9480f; --hint:rgba(18,104,74,.62);
+  /* 形状与节奏 */
+  --r:14px; --r-s:10px; --gap:10px;
+  --shadow:0 1px 2px rgba(60,35,10,.12), 0 6px 18px -8px rgba(60,35,10,.35);
+  --t:.18s cubic-bezier(.3,.7,.3,1);
+  --sl:env(safe-area-inset-left,0px); --sr:env(safe-area-inset-right,0px); --st:env(safe-area-inset-top,0px); --sb:env(safe-area-inset-bottom,0px);
+  /* 可用宽高。旧内核（部分 App 内置浏览器）不认识 svh / dvh，退回 vh，否则棋盘算不出大小。
+     宽度不用容器查询（cqw）：那会让每走一步都重算大片样式，慢三倍。28px = 页边距，电脑上还要容下滚动条 */
+  --svh:100vh; --dvh:100vh; --avail:calc(100vw - var(--sl) - var(--sr) - 28px);
 }
-*{ -webkit-tap-highlight-color:transparent; touch-action:manipulation; }
+@supports (height:1svh){ :root{ --svh:100svh; --dvh:100dvh; } }
+@media (max-width:639px) and (hover:none){ :root{ --avail:calc(100vw - var(--sl) - var(--sr) - 12px); } }
+html[data-skin="jade"], .skin[data-skin="jade"]{ --board-a:#dcebd3; --board-b:#b5d3ad; --frame-a:#3f7a5b; --frame-b:#234d38; --board-line:rgba(24,66,45,.7); --board-hi:rgba(255,255,255,.5); --grain:.34; --grain-filter:grayscale(1); }
+html[data-skin="ink"], .skin[data-skin="ink"]{ --board-a:#dedad2; --board-b:#bdb7ac; --frame-a:#4a4640; --frame-b:#26231f; --board-line:rgba(38,34,30,.72); --board-hi:rgba(255,255,255,.5); --grain:.4; --grain-filter:grayscale(1); }
+html[data-skin="lake"], .skin[data-skin="lake"]{ --board-a:#d8e6f2; --board-b:#abc8df; --frame-a:#386a94; --frame-b:#1d4060; --board-line:rgba(20,54,86,.7); --board-hi:rgba(255,255,255,.5); --grain:.32; --grain-filter:grayscale(1); }
+
+html[data-theme="dark"]{
+  color-scheme:dark;
+  --bg:#1b1511; --bg-2:#120e0b; --surface:#2a211a; --surface-2:#352a21; --ink:#f0e6d6; --muted:#b3a28b;
+  --line:rgba(226,190,140,.18); --primary:#d3a164; --primary-2:#bd8a4c; --on-primary:#26180b;
+  --danger:#f08a7c; --ok:#6fcf9c; --focus:#8ab8ff;
+  --p0:#f08a7c; --p1:#8db9f5; --p2:#6bcba0; --p3:#d8cdbd;
+  --board-a:#8a5e3b; --board-b:#64402a; --frame-a:#45291a; --frame-b:#24140b; --board-line:rgba(252,222,176,.55); --board-hi:rgba(0,0,0,.35);
+  --grain:1;
+  --disc-a:#efe2c8; --disc-b:#dcc59c; --disc-c:#b8986a; --disc-edge:#6f4f2a;
+  --turn:#ffb84d; --mine:#5fe0a6; --mark:#ffb04a; --hint:rgba(150,240,195,.62);
+  --shadow:0 1px 2px rgba(0,0,0,.4), 0 8px 22px -8px rgba(0,0,0,.7);
+}
+html[data-theme="dark"][data-skin="jade"], html[data-theme="dark"] .skin[data-skin="jade"]{ --board-a:#3f6b55; --board-b:#2a4d3c; --frame-a:#21392c; --frame-b:#122019; --board-line:rgba(214,240,222,.5); }
+html[data-theme="dark"][data-skin="ink"], html[data-theme="dark"] .skin[data-skin="ink"]{ --board-a:#57534d; --board-b:#3c3934; --frame-a:#2a2825; --frame-b:#141311; --board-line:rgba(236,230,220,.5); }
+html[data-theme="dark"][data-skin="lake"], html[data-theme="dark"] .skin[data-skin="lake"]{ --board-a:#3d6485; --board-b:#28465f; --frame-a:#1e3447; --frame-b:#101d29; --board-line:rgba(214,232,248,.5); }
+/* 设置窗口里的木色样片：无论当前用哪种皮肤都显示木色 */
+.skin[data-skin="wood"]{ --board-a:#f0d3a0; --board-b:#dfb87a; --frame-a:#7d4b24; --frame-b:#4f2c13; }
+html[data-theme="dark"] .skin[data-skin="wood"]{ --board-a:#8a5e3b; --board-b:#64402a; --frame-a:#45291a; --frame-b:#24140b; }
+
+/* ===================== 基础 ===================== */
+*, ::before, ::after{ box-sizing:border-box; margin:0; padding:0; border:0 solid var(--line); }
+html{ -webkit-text-size-adjust:100%; -webkit-tap-highlight-color:transparent; }
+*{ touch-action:manipulation; }
+h1, h2, h3, h4{ font-size:inherit; }
+ul{ list-style:none; }
+button, input, select, textarea{ font:inherit; color:inherit; background:none; }
+button, [role="button"]{ cursor:pointer; }
+textarea{ resize:vertical; }
+::placeholder{ color:var(--muted); opacity:.85; }
+:focus-visible{ outline:3px solid var(--focus); outline-offset:2px; }
+.ico{ width:1.25em; height:1.25em; flex:none; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+.note{ font-size:.8125rem; line-height:1.55; color:var(--muted); white-space:pre-line; overflow-wrap:anywhere; }
+.note:empty{ display:none; }
+.note--error{ color:var(--danger); }
+.note--ok{ color:var(--ok); }
+.sr-only{ position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+.link-btn{ color:var(--primary); text-decoration:underline; padding:.3rem; }
+/* 四方文字颜色（走子记录、聊天、结算） */
+.p0{ color:var(--p0); } .p1{ color:var(--p1); } .p2{ color:var(--p2); } .p3{ color:var(--p3); }
+
+/* ===================== 整页布局：棋盘优先 =====================
+   竖屏：顶栏 / 上方两张卡 / 棋盘 / 下方两张卡 / 操作 / 记录
+   横屏：棋盘占满高度，玩家卡在四角，操作在左、记录在右，整页不滚动 */
 body{
-  background:radial-gradient(1200px 600px at 50% -10%, #fff8ec 0%, var(--bg) 60%) fixed, var(--bg);
-  color:var(--ink);
-  font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei","Noto Sans SC",system-ui,"Segoe UI",Roboto,sans-serif;
-  padding-bottom:env(safe-area-inset-bottom,0px);
+  /* 棋盘边长。竖屏用 svh：手机地址栏收放时棋盘不跟着变大变小 */
+  --side:min(var(--avail), max(280px, var(--svh) - 226px));
+  display:grid; gap:var(--gap); min-height:100vh; min-height:100dvh; align-content:start;
+  grid-template-columns:repeat(2, minmax(0,1fr));
+  grid-template-areas:"head head" "s3 s1" "board board" "s0 s2" "left left" "right right";
+  padding:0 calc(var(--sr) + 6px) calc(var(--sb) + 12px) calc(var(--sl) + 6px);
+  background:radial-gradient(120% 80% at 50% 0, var(--bg), var(--bg-2)) fixed; color:var(--ink);
+  font:400 1rem/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei","Noto Sans SC",system-ui,"Segoe UI",Roboto,sans-serif;
 }
-/* 安全区：iOS 独立模式（viewport-fit=cover + black-translucent）靠 env()，普通网页端为 0 */
-header{
-  --pad:.75rem;
-  padding:calc(env(safe-area-inset-top,0px) + var(--pad)) env(safe-area-inset-right,0px) var(--pad) env(safe-area-inset-left,0px);
-  color:#fff;
-  background:linear-gradient(135deg,var(--walnut) 0%,var(--walnut-2) 100%);
-  box-shadow:0 6px 20px -8px rgba(40,20,5,.6);
+main{ display:contents; }
+#seat0{ grid-area:s0; } #seat1{ grid-area:s1; } #seat2{ grid-area:s2; } #seat3{ grid-area:s3; }
+#boardCol{ grid-area:board; position:relative; display:flex; justify-content:center; align-items:center; }
+.side{ display:flex; flex-direction:column; gap:var(--gap); min-width:0; min-height:0; }
+.side--left{ grid-area:left; } .side--right{ grid-area:right; }
+
+@media (orientation:portrait) and (min-width:640px){
+  body{ grid-template-areas:"head head" "s3 s1" "board board" "s0 s2" "left right"; padding-inline:calc(var(--sl) + 14px) calc(var(--sr) + 14px); }
 }
-header h1{ font-size:1.5rem; line-height:2rem; letter-spacing:.12em; }
-header p{ margin-top:.25rem; font-size:.875rem; line-height:1.25rem; color:#ecd9b8; letter-spacing:.14em; }
+@media (orientation:landscape){
+  body{
+    --head:52px; --smin:clamp(118px, 18vw, 300px);
+    --side:min(var(--dvh) - var(--st) - var(--sb) - var(--head) - 2 * var(--gap), 100vw - var(--sl) - var(--sr) - 2 * var(--smin) - 2 * var(--gap) - 24px);
+    height:100vh; height:100dvh; min-height:0; overflow:hidden; align-content:stretch;
+    grid-template-columns:minmax(0,1fr) var(--side) minmax(0,1fr);
+    grid-template-rows:calc(var(--head) + var(--st)) auto minmax(0,1fr) auto;
+    grid-template-areas:"head head head" "s3 board s1" "left board right" "s0 board s2";
+    padding:0 calc(var(--sr) + 12px) calc(var(--sb) + var(--gap)) calc(var(--sl) + 12px);
+  }
+  .seat, .side{ width:100%; max-width:340px; }
+  #seat3, #seat0, .side--left{ justify-self:end; }
+  .side--left{ overflow-y:auto; }
+  .panel--history{ flex:1; }
+}
+/* 手机横屏：顶栏并进左列，把高度全让给棋盘 */
+@media (orientation:landscape) and (max-height:520px){
+  body{
+    --head:0px; --gap:6px;
+    --side:min(var(--dvh) - var(--st) - var(--sb) - 12px, 100vw - var(--sl) - var(--sr) - 2 * var(--smin) - 2 * var(--gap) - 12px);
+    grid-template-rows:auto auto minmax(0,1fr) auto;
+    grid-template-areas:"head board s1" "s3 board right" "left board right" "s0 board s2";
+    padding:calc(var(--st) + 6px) calc(var(--sr) + 6px) calc(var(--sb) + 6px) calc(var(--sl) + 6px);
+  }
+}
 
-main{ padding:1rem calc(env(safe-area-inset-right,0px) + 1rem) 1rem calc(env(safe-area-inset-left,0px) + 1rem); }
-main .bg-white.rounded-lg{ border-radius:var(--card-r); box-shadow:var(--shadow); border:1px solid rgba(138,90,43,.14); }
-main h3{ color:var(--walnut-2); letter-spacing:.04em; }
+/* ===================== 顶栏 ===================== */
+.topbar{
+  grid-area:head; position:relative; display:flex; align-items:center; gap:10px; min-height:46px;
+  margin-inline:calc(-6px - var(--sl)) calc(-6px - var(--sr)); padding:var(--st) calc(var(--sr) + 6px) 0 calc(var(--sl) + 12px);
+  color:#f6e6c8; background:linear-gradient(#5b351b, #43260f); box-shadow:0 2px 10px -3px rgba(40,20,5,.6);
+}
+.topbar__title{ font:400 1.25rem/1 var(--kai); letter-spacing:.08em; white-space:nowrap; }
+.topbar__title small{ font:400 .6875rem/1 system-ui,sans-serif; letter-spacing:0; opacity:.75; }
+.topbar__status{ display:flex; align-items:center; gap:8px; min-width:0; margin-inline:auto; white-space:nowrap; }
+.topbar__text{ font-size:.8125rem; opacity:.9; }
+.topbar__tools{ display:flex; }
+.tool{ position:relative; display:flex; align-items:center; gap:.35rem; min-width:40px; min-height:40px; justify-content:center; padding:0 .55rem; border-radius:var(--r-s); font-size:.875rem; }
+.tool:hover{ background:rgba(255,236,200,.14); }
+.tool:focus-visible{ outline-color:#ffd98f; outline-offset:-2px; }
+.tool__text{ display:none; }
+.badge{ position:absolute; top:3px; right:2px; min-width:1.1rem; padding:0 .25rem; border-radius:99px; background:#d9402f; color:#fff; font-size:.6875rem; line-height:1.1rem; text-align:center; }
+.turn-pill{ --c:#a8281f; padding:.1rem .6rem; border-radius:99px; background:#fff6e2; color:var(--c); font-size:.875rem; font-weight:700; }
+.turn-pill[data-p="1"]{ --c:#1d4f9e; } .turn-pill[data-p="2"]{ --c:#12684a; } .turn-pill[data-p="3"]{ --c:#2b2622; }
+.turn-timer{ font-weight:700; font-variant-numeric:tabular-nums; }
+.turn-timer.timer--red{ color:#ffb3a6; }
+.turn-bar{ position:absolute; inset:auto 0 0; height:3px; background:rgba(0,0,0,.25); }
+.turn-bar i{ display:block; height:100%; background:#e7b45f; transition:width 1s linear; }
+.turn-bar i.timer--red{ background:#f0604d; }
+@media (max-width:479px) and (orientation:portrait){ .topbar__title small{ display:none; } .topbar{ gap:6px; } .tool{ min-width:38px; padding:0 .3rem; } }
+/* 手机竖屏联机时多了聊天和倒计时，放不下回合数 */
+@media (max-width:479px) and (orientation:portrait){ .topbar__status:has(#turnTimerRow:not(.hidden)) .topbar__text{ display:none; } }
+@media (min-width:900px){ .tool__text{ display:inline; } }
+@media (orientation:portrait) and (min-width:640px){ .topbar{ margin-inline:calc(-14px - var(--sl)) calc(-14px - var(--sr)); } }
+@media (orientation:landscape){ .topbar{ margin-inline:calc(-12px - var(--sl)) calc(-12px - var(--sr)); } }
+@media (orientation:landscape) and (max-height:520px){
+  .topbar{ margin:0; padding:4px 8px; flex-wrap:wrap; gap:2px 6px; min-height:0; border-radius:var(--r-s); overflow:hidden; }
+  .topbar__title{ display:none; }
+  .topbar__status{ margin-inline:0 auto; min-height:28px; }
+  .topbar__tools{ margin-left:-6px; }
+  .tool{ min-width:36px; min-height:34px; padding:0; }
+  .tool__text{ display:none; }
+}
 
-/* ===================== 按钮 / 表单 ===================== */
-.online-row{ display:flex; gap:.5rem; margin-top:.6rem; }
-.online-btn{ border:0; border-radius:var(--btn-r); color:#fff; font-size:.875rem; font-weight:650; letter-spacing:.03em; line-height:1.2;
-  min-height:44px; padding:.6rem .9rem; cursor:pointer;
-  box-shadow:0 3px 0 rgba(0,0,0,.12), 0 6px 14px -8px rgba(0,0,0,.5); transition:transform .08s ease, filter .15s ease, box-shadow .15s ease; }
-.online-btn:not(:disabled):hover{ filter:brightness(1.06); }
-.online-btn:not(:disabled):active{ transform:translateY(2px); box-shadow:0 1px 0 rgba(0,0,0,.15); }
-.online-btn:disabled{ opacity:.45; box-shadow:none; cursor:not-allowed; }
-/* 按钮底色固定（不随深色主题变亮），保证白字可读 */
-.online-btn--create{ background:linear-gradient(180deg,#107d73,#0f766e); flex:1; }
-.online-btn--join{ background:linear-gradient(180deg,#3468ab,#2c5d9f); flex:1; }
-.online-btn--start{ background:linear-gradient(180deg,#2f805d,#276b4e); width:100%; margin-top:.75rem; }
-.online-btn--copy{ background:linear-gradient(180deg,#64748b,#566479); width:100%; margin-top:.5rem; }
-.online-btn--leave{ background:linear-gradient(180deg,#64748b,#475569); width:100%; margin-top:.5rem; }
-.online-btn--danger{ background:linear-gradient(180deg,#c24536,#b23b2e); }
-/* 悔棋/认输/求和：三个等宽（否则 .online-btn--leave 的 width:100% 会让悔棋独占、认输被挤窄） */
-.online-row--acts > .online-btn{ flex:1 1 0; width:auto; margin-top:0; }
-
-.online-label{ display:block; font-size:.875rem; color:#4b5563; margin:.6rem 0 .35rem; }
-.online-input{ width:100%; border:1px solid #d8cdbb; border-radius:10px; padding:.5rem .75rem; font-size:.875rem;
-  background:#fffdf8; color:var(--ink); min-height:42px; }
-.online-input:focus{ outline:2px solid rgba(15,118,110,.35); border-color:var(--accent); }
-.online-input--code{ flex:1; min-width:0; }
-.online-status{ font-size:.8rem; margin-top:.6rem; color:#4b5563; white-space:pre-line; }
-.online-status--error{ color:#dc2626; }
-.online-status--ok{ color:#15803d; }
-.online-check{ display:flex; align-items:center; gap:.4rem; font-size:.875rem; color:var(--muted); margin:.6rem 0 .35rem; }
-.online-check input{ width:auto; }
-.online-roster{ font-size:.8rem; margin-top:.25rem; color:#374151; }
-.online-roster > div{ margin-top:.15rem; }
-#replayText{ margin-top:.6rem; font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:.75rem; line-height:1.4; word-break:break-all; }
-/* iOS 聚焦小于 16px 的输入框会自动放大页面 */
-@supports (-webkit-touch-callout:none){ .online-input, #replayText{ font-size:1rem; } }
-
-/* ===================== 玩家信息 / 移动历史 ===================== */
-.piece-counts{ display:grid; grid-template-columns:1fr 1fr; gap:.4rem; margin:.1rem 0 .6rem; font-size:.8rem; }
-.pc{ display:flex; align-items:center; justify-content:space-between; padding:.25rem .45rem; border-radius:.25rem; border:1px solid rgba(0,0,0,.06); font-weight:600; }
-.pc b{ font-variant-numeric:tabular-nums; }
-.pc--red{ background:#fbeae7; color:var(--red); }
-.pc--blue{ background:#e8f0fb; color:var(--blue); }
-.pc--green{ background:#e6f5ee; color:var(--green); }
-.pc--black{ background:#efece7; color:var(--black); }
-.move-history{ display:flex; flex-direction:column; gap:.3rem; max-height:68vh; }
-.move-history > div{ padding:.28rem .5rem; border-radius:8px; background:#faf6ef; border:1px solid rgba(138,90,43,.10); }
+/* ===================== 棋子（棋盘、玩家卡、规则说明共用） =====================
+   外圈一律是干净的实线；内圈用线型区分四方，色觉障碍或小屏也认得出：
+   红=实线，蓝=短划线，绿=圆点，黑=双线。棋面深浅主题下都是浅色，所以字色固定。 */
+.disc{
+  display:inline-flex; align-items:center; justify-content:center; flex:none; border-radius:50%; aspect-ratio:1; width:1.9em;
+  font-family:var(--kai); font-weight:400; line-height:1; -webkit-text-stroke:.022em currentColor;
+  background:var(--ring) center/100% 100% no-repeat, radial-gradient(circle at 36% 28%, var(--disc-a), var(--disc-b) 58%, var(--disc-c));
+  box-shadow:0 .07em 0 var(--disc-edge), 0 .16em .28em rgba(45,22,4,.5), inset 0 .05em .05em rgba(255,255,255,.75), inset 0 -.06em .1em rgba(110,70,24,.32);
+}
+.disc[data-player="0"]{ color:#a3241b; --ring:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100' fill='none' stroke='%23a8281f'%3E%3Ccircle cx='50' cy='50' r='46' stroke-width='4.6'/%3E%3Ccircle cx='50' cy='50' r='38.6' stroke-width='1.6'/%3E%3C/svg%3E"); }
+.disc[data-player="1"]{ color:#1a4a97; --ring:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100' fill='none' stroke='%231d4f9e'%3E%3Ccircle cx='50' cy='50' r='46' stroke-width='4.6'/%3E%3Ccircle cx='50' cy='50' r='38.6' stroke-width='2.2' stroke-dasharray='8.400 3.727'/%3E%3C/svg%3E"); }
+.disc[data-player="2"]{ color:#0f5f43; --ring:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100' fill='none' stroke='%2312684a'%3E%3Ccircle cx='50' cy='50' r='46' stroke-width='4.6'/%3E%3Ccircle cx='50' cy='50' r='38.4' stroke-width='3.2' stroke-linecap='round' stroke-dasharray='.1 7.439'/%3E%3C/svg%3E"); }
+.disc[data-player="3"]{ color:#26211d; --ring:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100' fill='none' stroke='%232b2622'%3E%3Ccircle cx='50' cy='50' r='46' stroke-width='4.6'/%3E%3Ccircle cx='50' cy='50' r='40' stroke-width='1.5'/%3E%3Ccircle cx='50' cy='50' r='36.2' stroke-width='1.5'/%3E%3C/svg%3E"); }
 
 /* ===================== 棋盘 ===================== */
-/* 格子由脚本生成。在那之前先按同样的算法（BoardRenderer.calculateBoardSize）占好位置，避免页面跳动 */
-#boardCol{ container-type:inline-size; }
-#chessBoard{ --pad:1rem; --fit:min(60vw, 70dvh, 100cqw - 40px);
-  --cell:clamp(24px, round(down, var(--fit) / 10, 1px), 70px);
-  width:calc(var(--cell) * 10 + var(--pad) * 2 + 12px); height:calc(var(--cell) * 10 + var(--pad) * 2 + 12px); }
-@media (orientation:portrait){ #chessBoard{ --fit:min(95vw, 50dvh, 100cqw - 40px); } }
-#chessBoard{ padding:var(--pad); background:
-  repeating-linear-gradient(91deg, var(--grain) 0 1.5px, transparent 1.5px 10px, var(--grain) 10px 11.5px, transparent 11.5px 24px),
-  repeating-linear-gradient(89deg, transparent 0 15px, var(--grain) 15px 16px, transparent 16px 33px),
-  linear-gradient(160deg,var(--board-a),var(--board-b));
-  border:6px solid var(--board-frame); border-radius:16px;
-  box-shadow:var(--shadow), inset 0 0 0 3px rgba(255,255,255,.35); }
+#chessBoard{
+  --frame:clamp(5px, 1.1vmin, 11px);
+  --cell:calc((var(--side) - 2 * var(--frame)) / 10.5);   /* 四周各留 1/4 格放坐标 */
+  position:relative; width:var(--side); aspect-ratio:1; display:grid; place-content:center; isolation:isolate; user-select:none; -webkit-user-select:none;
+  grid-template-columns:repeat(10, var(--cell)); grid-template-rows:repeat(10, var(--cell));
+  border:var(--frame) solid transparent; border-radius:calc(var(--frame) + 6px);
+  background:linear-gradient(150deg, var(--board-a), var(--board-b)) padding-box, linear-gradient(155deg, var(--frame-a), var(--frame-b)) border-box;
+  box-shadow:0 2px 3px rgba(40,20,4,.35), 0 14px 30px -12px rgba(40,20,4,.6);
+}
+@supports (width:round(down, 1px, 1px)){ #chessBoard{ --cell:round(down, (var(--side) - 2 * var(--frame)) / 10.5, 1px); } }
+/* 木纹 + 盘面与边框交界处的内阴影 */
+#chessBoard::before{ content:""; position:absolute; inset:0; border-radius:6px; background:url("../assets/board/grain.webp") 0 0/380px; opacity:var(--grain); filter:var(--grain-filter); pointer-events:none; }
+#chessBoard::after{ content:""; position:absolute; inset:0; border-radius:6px; box-shadow:inset 0 2px 7px rgba(50,24,4,.5), inset 0 0 0 1px rgba(50,24,4,.35); pointer-events:none; }
 
-/* 棋盘装饰层：线格 / 九宫斜线 / 坐标标注（纯视觉） */
-.board-overlay{ position:relative; pointer-events:none; z-index:1;
-  --ov-line:rgba(90,58,26,.55); --ov-label:rgba(90,58,26,.72); --ov-river:rgba(90,58,26,.52); }
-html[data-theme="dark"] .board-overlay{ --ov-line:rgba(200,175,140,.42); --ov-label:rgba(210,192,165,.75); --ov-river:rgba(200,175,140,.5); }
-.board-overlay .board-line{ position:absolute; background:var(--ov-line); border-radius:1px; }
-.board-overlay .board-frame-line{ position:absolute; pointer-events:none; border:1.5px solid var(--ov-line); opacity:.9; }
-.board-overlay .palace-line{ position:absolute; height:0; border-top:1.5px solid var(--ov-line); }
-.board-overlay .axis-label{ position:absolute; transform:translate(-50%,-50%); line-height:1; font-weight:700;
-  color:var(--ov-label); font-family:ui-monospace,Menlo,Consolas,monospace; }
-/* 河界不填色：靠线格断开 + 「楚河/汉界」文字标示 */
-.board-overlay .river-text{ position:absolute; transform:translate(-50%,-50%); font-weight:800;
-  letter-spacing:.5em; text-indent:.5em; white-space:nowrap; line-height:1;
-  font-family:"KaiTi","STKaiti","Kaiti SC","Noto Serif SC",serif; color:var(--ov-river);
-  text-shadow:0 1px 0 rgba(255,255,255,.55), 0 -1px 1px rgba(0,0,0,.10); }
-.board-overlay .river-text--v{ writing-mode:vertical-rl; text-orientation:upright; letter-spacing:.42em; text-indent:.42em; }
-html[data-theme="dark"] .board-overlay .river-text{ text-shadow:0 1px 0 rgba(0,0,0,.5), 0 -1px 1px rgba(255,255,255,.06); }
+.board-lines{ grid-area:1 / 1 / -1 / -1; position:relative; pointer-events:none; }
+.board-lines svg{ display:block; overflow:visible; fill:none; stroke:var(--board-line); filter:drop-shadow(0 1px 0 var(--board-hi)); }
+.board-lines path{ vector-effect:non-scaling-stroke; stroke-width:max(1px, calc(var(--cell) * .02)); }
+.board-lines .edge{ stroke-width:max(1.500px, calc(var(--cell) * .042)); }
+.board-lines .grid, .board-lines .edge{ shape-rendering:crispEdges; }
+.board-lines text{ stroke:none; fill:var(--board-line); text-anchor:middle; dominant-baseline:central; }
+.board-lines .river{ font-family:var(--kai); }
+.board-lines .axis{ font-family:system-ui,sans-serif; font-weight:600; }
 
-/* ===================== 交叉点棋盘：棋子落在线的交叉点，格子仅作占位 ===================== */
-.chess-cell{ position:relative; display:flex; align-items:center; justify-content:center; }
-.chess-cell.playable:hover{ background-image:radial-gradient(circle at 50% 50%, rgba(255,255,255,.45) 0 34%, transparent 36%); }
-html[data-theme="dark"] .chess-cell.playable:hover{ background-image:radial-gradient(circle at 50% 50%, rgba(255,255,255,.16) 0 34%, transparent 36%); }
+.chess-cell{ position:relative; display:flex; align-items:center; justify-content:center; min-width:0; min-height:0; }
+.chess-cell:focus-visible{ outline:3px solid var(--focus); outline-offset:-2px; border-radius:50%; z-index:13; box-shadow:0 0 0 2px #fff; }
 
-/* 点位标记。要盖在有子的格子上的（可吃 / 最后一步 / 将军）必须高于棋子（z 5，悬停 10），且只画在字的外圈 */
-.chess-cell.possible-move::after, .chess-cell.enemy-piece::after, .chess-cell.check::after{
-  content:""; position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); border-radius:50%; pointer-events:none; }
-.chess-cell.possible-move::after{ width:30%; height:30%; background:rgba(46,125,91,.6); }
-.chess-cell.enemy-piece::after{ width:100%; height:100%; z-index:11; border:3px solid #dc2626;
-  box-shadow:0 0 0 1.5px rgba(255,255,255,.85), inset 0 0 0 1px rgba(255,255,255,.85); }
-.chess-cell.check::after{ width:94%; height:94%; z-index:12;
-  box-shadow:0 0 0 3px rgba(220,30,30,.95), 0 0 16px 6px rgba(220,30,30,.6); animation:checkPulse 1.1s ease-in-out infinite; }
-@keyframes checkPulse{ 0%,100%{ opacity:1; } 50%{ opacity:.45; } }
-@media (prefers-reduced-motion: reduce){ .chess-cell.check::after{ animation:none; } }
-/* 最后一步：起点（空位）橙色圆点；落点（有子）四角括号 */
-.chess-cell.last-move-from::before{ content:""; position:absolute; left:50%; top:50%; width:58%; height:58%; transform:translate(-50%,-50%); border-radius:50%; background:rgba(217,119,6,.35); pointer-events:none; }
-.chess-cell.last-move-to::before{ content:""; position:absolute; inset:0; z-index:11; pointer-events:none;
-  --mark:linear-gradient(#d9480f 0 0);
-  background:
-    var(--mark) left top / 30% 3px, var(--mark) left top / 3px 30%,
-    var(--mark) right top / 30% 3px, var(--mark) right top / 3px 30%,
-    var(--mark) left bottom / 30% 3px, var(--mark) left bottom / 3px 30%,
-    var(--mark) right bottom / 30% 3px, var(--mark) right bottom / 3px 30%;
+.chess-piece, .disc--leaving{ position:relative; z-index:5; width:calc(var(--cell) * .9); font-size:calc(var(--cell) * .54); }
+.chess-piece{ cursor:pointer; transition:transform var(--t); }
+.disc--leaving{ position:absolute; inset:0; margin:auto; pointer-events:none; }
+@media (hover:hover){ .chess-piece:hover{ transform:scale(1.06); z-index:10; } }
+.chess-piece.selected{ transform:translateY(-4%) scale(1.1); z-index:10; }
+.chess-piece.dragging{ transition:none; z-index:30; pointer-events:none; }
+
+/* 当前回合：细光圈。联机时自己的棋子常亮；轮到自己时换成绿色并呼吸（只动透明度，不重绘） */
+.chess-piece::after{ content:""; position:absolute; inset:-5%; border-radius:50%; opacity:0; pointer-events:none; transition:opacity var(--t);
+  box-shadow:0 0 0 max(1.5px, .05em) var(--turn), 0 0 .28em .05em var(--turn); }
+.chess-piece.turn-active::after{ opacity:.9; }
+.chess-piece.my-turn::after{ box-shadow:0 0 0 max(2px, .065em) var(--mine), 0 0 .32em .06em var(--mine); animation:breathe 1.8s ease-in-out infinite; }
+@keyframes breathe{ 50%{ opacity:.35; } }
+
+/* 点位标记。要盖在有子的格子上的（可吃 / 最后一步 / 将军）必须高于棋子，且只画在字的外圈 */
+.chess-cell.possible-move::after, .chess-cell.enemy-piece::after, .chess-cell.check::after{ content:""; position:absolute; inset:0; margin:auto; border-radius:50%; pointer-events:none; }
+.chess-cell.possible-move::after{ width:30%; height:30%; background:var(--hint); box-shadow:0 0 0 1.5px rgba(255,255,255,.45); }
+.chess-cell.enemy-piece::after{ z-index:11; border:max(2.5px, calc(var(--cell) * .055)) solid #dc2f22; box-shadow:0 0 0 1.5px rgba(255,255,255,.8), inset 0 0 0 1px rgba(255,255,255,.8); }
+.chess-cell.check::after{ z-index:12; inset:2%; box-shadow:0 0 0 max(2.5px, calc(var(--cell) * .05)) #e0281c, 0 0 calc(var(--cell) * .3) calc(var(--cell) * .1) rgba(224,40,28,.65); animation:breathe 1.1s ease-in-out infinite; }
+/* 最后一步：起点是淡圆点，落点是四角括号 */
+.chess-cell.last-move-from::before{ content:""; position:absolute; inset:0; margin:auto; width:34%; height:34%; border-radius:50%; border:2px solid var(--mark); opacity:.75; pointer-events:none; }
+.chess-cell.last-move-to::before{ content:""; position:absolute; inset:-1px; z-index:11; pointer-events:none;
+  --w:max(2px, calc(var(--cell) * .035)); --l:24%; --m:linear-gradient(var(--mark) 0 0);
+  background:var(--m) 0 0/var(--l) var(--w), var(--m) 0 0/var(--w) var(--l), var(--m) 100% 0/var(--l) var(--w), var(--m) 100% 0/var(--w) var(--l),
+    var(--m) 0 100%/var(--l) var(--w), var(--m) 0 100%/var(--w) var(--l), var(--m) 100% 100%/var(--l) var(--w), var(--m) 100% 100%/var(--w) var(--l);
   background-repeat:no-repeat; }
-/* 预备走子：起点/落点用紫色虚线框标示 */
-.chess-cell.premove-from, .chess-cell.premove-to{ outline:2px dashed #8b5cf6; outline-offset:-3px; background-color:rgba(139,92,246,.22); }
-html[data-theme="dark"] .chess-cell.premove-from, html[data-theme="dark"] .chess-cell.premove-to{ outline-color:#a78bfa; }
-/* 键盘焦点 */
-.chess-cell:focus-visible{ outline:3px solid #2563eb; outline-offset:-1px; border-radius:50%; z-index:13; box-shadow:0 0 0 2px #fff; }
-
-/* ===================== 棋子 ===================== */
-.chess-piece{ border:2px solid; border-radius:50%; cursor:pointer; transition:all .2s ease;
-  display:flex; align-items:center; justify-content:center; -webkit-user-select:none; user-select:none; position:relative; z-index:5;
-  font-weight:800; font-family:"KaiTi","STKaiti","Kaiti SC","Noto Serif SC",serif;
-  box-shadow:0 6px 14px -4px rgba(60,30,10,.45), 0 2px 3px rgba(0,0,0,.26),
-    inset 0 -4px 8px rgba(0,0,0,.20), inset 0 4px 6px rgba(255,255,255,.95),
-    inset 0 0 0 1px rgba(255,255,255,.22); }
-.chess-piece:hover{ transform:scale(1.1); z-index:10; }
-@media (hover:none) and (pointer:coarse){ .chess-piece:active{ transform:scale(1.12); } }
-/* 棋子内圈“刻线”（传统棋子中间那道圈），纯装饰 */
-.chess-piece::before{ content:""; position:absolute; inset:9%; border-radius:50%; pointer-events:none;
-  box-shadow:inset 0 0 0 1.5px rgba(0,0,0,.16), 0 1px 0 rgba(255,255,255,.6); }
-/* 四色。棋子盘面深浅主题下都是浅色，故字色固定、不跟随主题变量。
-   另给每种颜色配一种**边沿描线样式**做冗余线索（色觉障碍 / 小屏）：红=实线 / 蓝=虚线 / 绿=点线 / 黑=双线。 */
-.chess-piece[data-player="0"]{ color:#a5352a; border-color:#c9544a;
-  background:radial-gradient(circle at 50% 122%, rgba(90,30,20,.16), transparent 60%), repeating-radial-gradient(circle at 50% 47%, rgba(120,60,40,.05) 0 1px, transparent 1px 5px), radial-gradient(circle at 32% 26%, #fff, #f6dcd7); }
-.chess-piece[data-player="1"]{ color:#2c5d9f; border-color:#4a7cc4; border-style:dashed;
-  background:radial-gradient(circle at 50% 122%, rgba(30,50,100,.16), transparent 60%), repeating-radial-gradient(circle at 50% 47%, rgba(40,70,120,.05) 0 1px, transparent 1px 5px), radial-gradient(circle at 32% 26%, #fff, #d9e6f8); }
-.chess-piece[data-player="2"]{ color:#1a6b4a; border-color:#3fa079; border-style:dotted; border-width:3px;
-  background:radial-gradient(circle at 50% 122%, rgba(20,70,50,.16), transparent 60%), repeating-radial-gradient(circle at 50% 47%, rgba(30,100,70,.05) 0 1px, transparent 1px 5px), radial-gradient(circle at 32% 26%, #fff, #d7efe4); }
-.chess-piece[data-player="3"]{ color:#33302c; border-color:#6b6259; border-style:double; border-width:4px;
-  background:radial-gradient(circle at 50% 122%, rgba(50,45,40,.16), transparent 60%), repeating-radial-gradient(circle at 50% 47%, rgba(60,55,48,.05) 0 1px, transparent 1px 5px), radial-gradient(circle at 32% 26%, #fff, #e3ddd4); }
-.chess-piece.selected{ box-shadow:0 0 0 3px rgba(46,125,91,.8), 0 6px 14px -4px rgba(0,0,0,.4); }
-/* 拖拽中的“跟随影子” */
-.chess-piece.drag-ghost{ position:fixed; z-index:70; transform:scale(1.08); box-shadow:0 12px 24px rgba(0,0,0,.35); }
-/* 非法走子：棋子抖动反馈 */
-@keyframes shakeX{ 0%,100%{ transform:translateX(0); } 20%{ transform:translateX(-18%); } 40%{ transform:translateX(18%); } 60%{ transform:translateX(-12%); } 80%{ transform:translateX(12%); } }
-.chess-piece.shake{ animation:shakeX .4s ease; }
-/* 落子弹跳 */
-@keyframes landBounce{ 0%{ transform:scale(1.16); } 55%{ transform:scale(.94); } 100%{ transform:scale(1); } }
-.chess-piece.land{ animation:landBounce .26s ease-out; }
-@media (prefers-reduced-motion: reduce){ .chess-piece.shake, .chess-piece.land{ animation:none; } }
-
-/* 轮到该方：整方棋子加“实心一圈”——紧贴棋子外缘、无间隙（只大一圈） */
-.chess-piece::after{ content:""; position:absolute; inset:-2px; border-radius:50%; pointer-events:none; opacity:0; transition:opacity .2s ease; }
-.chess-piece.turn-active::after{ opacity:1; box-shadow:0 0 0 .2em rgba(217,119,6,.92); }
-/* 联机：轮到“我”时，光环换成青绿并呼吸，突出“该你走了” */
-@keyframes myTurnPulse{
-  0%,100%{ box-shadow:0 0 0 .2em rgba(22,163,74,.95); }
-  50%{ box-shadow:0 0 0 .32em rgba(22,163,74,.55); }
+/* 预备走子：紫色虚线框 */
+.chess-cell.premove-from, .chess-cell.premove-to{ outline:2px dashed #7c4ddb; outline-offset:-2px; border-radius:8px; background:rgba(124,77,219,.24); }
+html[data-theme="dark"] .chess-cell:is(.premove-from, .premove-to){ outline-color:#c4a8ff; }
+/* 用鼠标时，悬停在可走的点上预览棋子 */
+@media (any-hover:hover) and (any-pointer:fine){
+  .chess-cell.possible-move:hover::after{ content:attr(data-hint); width:90%; height:90%; display:flex; align-items:center; justify-content:center;
+    font:400 calc(var(--cell) * .5)/1 var(--kai); color:#3b2a17; background:rgba(255,248,232,.6); box-shadow:0 0 0 2px var(--hint); }
 }
-.chess-piece.my-turn::after{ animation:myTurnPulse 1.6s ease-in-out infinite; }
-@media (prefers-reduced-motion: reduce){ .chess-piece.my-turn::after{ animation:none; box-shadow:0 0 0 .2em rgba(22,163,74,.95); } }
-
-/* ===================== 消息提示：盖过所有弹窗（z 最高），且不拦截点击 ===================== */
-#messageToast{ position:fixed; right:calc(env(safe-area-inset-right,0px) + 1rem); bottom:calc(env(safe-area-inset-bottom,0px) + 1rem);
-  z-index:1300; pointer-events:none; max-width:calc(100vw - 2rem); padding:.75rem 1.5rem; border-radius:12px;
-  color:#fff; font-weight:600; box-shadow:var(--shadow); transition:transform .3s cubic-bezier(.4,0,.2,1); }
-
-/* ===================== 新版本提示：开局时设置弹窗是打开的，所以要在弹窗之上 ===================== */
-.update-bar{ position:fixed; left:50%; top:calc(env(safe-area-inset-top,0px) + .5rem); transform:translateX(-50%); z-index:1250;
-  display:flex; align-items:center; gap:.5rem; padding:.4rem .5rem .4rem .9rem; white-space:nowrap; font-weight:600;
-  color:var(--ink); background:#fff; border:1px solid rgba(138,90,43,.25); border-radius:12px; box-shadow:var(--shadow); }
-.update-bar .online-btn{ flex:none; width:auto; margin:0; }
-html[data-theme="dark"] .update-bar{ background:#1c1815; border-color:rgba(160,120,70,.35); }
-
-/* ===================== 回放控制条 ===================== */
-.replay-bar{ position:fixed; left:50%; bottom:calc(env(safe-area-inset-bottom,0px) + 1rem); transform:translateX(-50%);
-  width:max-content; max-width:calc(100% - 16px); display:flex; align-items:center; gap:.5rem; background:#fff; padding:.5rem .75rem;
-  border:1px solid rgba(138,90,43,.18); border-radius:.5rem; box-shadow:0 10px 15px -3px rgb(0 0 0 / .3); z-index:1100; }
-.replay-bar .online-btn{ flex:none; width:auto; margin-top:0; }
-.replay-bar #replayStatus{ margin:0; }
-/* 控制条浮在页面底部：给页面留出同样的高度，走法列表最后几行才滚得出来 */
-body:has(.replay-bar:not(.hidden)) main{ padding-bottom:calc(env(safe-area-inset-bottom,0px) + 7.5rem); }
-@media (max-width:520px){
-  .replay-bar{ width:calc(100% - 16px); flex-wrap:wrap; justify-content:center; gap:.3rem; padding:.4rem .5rem; }
-  .replay-bar #replayStatus{ flex-basis:100%; order:-1; text-align:center; }
-}
-
-/* ===================== 弹窗 ===================== */
-.modal-overlay, .draw-prompt{ position:fixed; inset:0; display:flex; align-items:center; justify-content:center;
-  padding:max(1rem, env(safe-area-inset-top,0px)) max(1rem, env(safe-area-inset-right,0px)) max(1rem, env(safe-area-inset-bottom,0px)) max(1rem, env(safe-area-inset-left,0px)); }
-.modal-overlay{ background:rgba(0,0,0,.5); z-index:1000; }
-/* 二次确认要盖住任何其它弹窗与回放条 */
-#confirmModal{ z-index:1150; }
-.modal-box{ background:#fff; border-radius:16px; box-shadow:0 24px 60px -20px rgba(40,20,5,.6); padding:1.5rem; width:100%; max-width:26rem;
-  max-height:90vh; max-height:min(90dvh, 100%); overflow-y:auto; }
-.modal-box--wide{ max-width:42rem; }
-/* 打开时焦点落在弹窗本体上（仅为读屏与 Tab 起点），不画焦点框 */
-.modal-box:focus, .draw-prompt__box:focus{ outline:none; }
-.modal-title{ font-size:1.25rem; font-weight:700; margin:0; }
-.modal-head{ display:flex; align-items:center; justify-content:space-between; margin-bottom:1rem; }
-.modal-x{ border:0; background:transparent; font-size:1.2rem; line-height:1; cursor:pointer; color:#6b7280; padding:.25rem .5rem; border-radius:.375rem; }
-.modal-x:hover{ background:#f3f4f6; color:#111827; }
-.modal-actions{ display:flex; gap:.5rem; margin-top:1rem; }
-.modal-actions:empty{ display:none; }
-.modal-actions .online-btn{ flex:1; margin-top:0; }
-#confirmModalText{ white-space:pre-line; margin:.2rem 0; }
-.setup-group{ margin-bottom:1rem; padding-bottom:1rem; border-bottom:1px solid #e5e7eb; }
-.setup-group:last-of-type{ border-bottom:0; }
-.setup-label{ font-weight:600; font-size:.95rem; margin-bottom:.5rem; }
-.setup-mode.active{ outline:3px solid #111827; outline-offset:1px; }
-.rules-body{ font-size:.9rem; color:#374151; line-height:1.7; }
-.rules-body h4{ font-weight:700; margin:.8rem 0 .3rem; color:#111827; }
-.rules-body ul{ margin:.2rem 0; padding-left:1.2rem; list-style:disc; }
-.rules-body code{ background:#f3f4f6; padding:0 .2rem; border-radius:.2rem; }
-
-/* ===================== 求和询问（非阻塞） ===================== */
-.draw-prompt{ background:rgba(0,0,0,.45); z-index:1200; }
-.draw-prompt__box{ background:#fff; border-radius:14px; box-shadow:var(--shadow); padding:1.1rem 1.2rem; max-width:22rem; width:100%; }
-.draw-prompt__text{ font-weight:650; margin-bottom:.6rem; }
-
-/* ===================== 对局设置弹窗更紧凑（避免上下滚动） ===================== */
-#setupModal .modal-box{ padding:1.1rem; }
-#setupModal .setup-group{ margin-bottom:.6rem; padding-bottom:.6rem; }
-#setupModal .setup-label{ margin-bottom:.35rem; font-size:.9rem; }
-#setupModal .online-btn{ min-height:40px; padding:.5rem .8rem; }
-#setupModal .online-row:not(:has(> :not(.hidden))),
-#setupModal .modal-actions:not(:has(> :not(.hidden))){ display:none; }
-#setupModal .setup-group:not(:has(+ .setup-group:not(.hidden))){ border-bottom:0; padding-bottom:0; margin-bottom:0; }
-
-/* ===================== 吃子托盘 ===================== */
-.captured-tray{ margin-top:.5rem; display:flex; flex-direction:column; gap:.25rem; }
-.cap-row{ display:flex; align-items:center; flex-wrap:wrap; gap:.2rem; }
-.cap-label{ font-size:.72rem; color:var(--muted); margin-right:.25rem; }
-.cap{ display:inline-flex; align-items:center; justify-content:center; width:1.35rem; height:1.35rem; border-radius:50%;
-  font-family:"KaiTi","STKaiti","Kaiti SC",serif; font-weight:800; font-size:.82rem;
-  border:1px solid rgba(0,0,0,.15); background:rgba(0,0,0,.03); }
-.cap--0{ color:var(--red); }
-.cap--1{ color:var(--blue); }
-.cap--2{ color:var(--green); }
-.cap--3{ color:var(--black); }
-
-/* ===================== 移动历史：悔棋 / 回放列表 ===================== */
-.move-subhead{ margin-top:.5rem; padding-top:.4rem; border-top:1px dashed rgba(138,90,43,.35); font-size:.72rem; color:var(--muted); }
-.move-line--undo{ opacity:.8; font-style:italic; }
-.replay-move{ cursor:pointer; }
-.replay-move:hover{ text-decoration:underline; }
-.replay-move--past{ opacity:.5; }
-.replay-move--active{ background:rgba(46,125,91,.18); border-radius:6px; font-weight:700; }
-
-/* ===================== 文字链接按钮（安装到桌面等，低调） ===================== */
-.link-btn{ background:none; border:0; padding:0 .2rem; margin-left:.4rem; color:var(--accent);
-  font-size:.78rem; text-decoration:underline; cursor:pointer; }
-
-/* ===================== 房主：玩家管理 ===================== */
-.room-admin{ margin-top:.5rem; display:flex; flex-direction:column; gap:.25rem; }
-.admin-row{ display:flex; align-items:center; gap:.35rem; font-size:.78rem; }
-.admin-name{ flex:1; color:var(--muted); }
-.mini-btn{ border:0; border-radius:7px; padding:.18rem .45rem; font-size:.72rem; cursor:pointer; color:#fff;
-  background:linear-gradient(180deg,#3468ab,#2c5d9f); }
-.mini-btn--danger{ background:linear-gradient(180deg,#c24536,#b23b2e); }
-.mini-btn:active{ transform:translateY(1px); }
-.admin-empty{ font-size:.72rem; color:var(--muted); }
-
-/* ===================== 联机大厅（设置弹窗内） ===================== */
-.lobby-head{ display:flex; align-items:center; justify-content:space-between; gap:.4rem; margin-bottom:.35rem; }
-.lobby-code{ font-size:.85rem; color:var(--muted); }
-.lobby-code b{ color:var(--ink); letter-spacing:.06em; font-weight:800; }
-#lobbyRoster{ margin-top:.15rem; }
-#lobbyHint{ margin-top:.35rem; }
-
-/* ===================== 聊天 ===================== */
-.chat-log{ min-height:6rem; max-height:40vh; max-height:40dvh; overflow-y:auto; background:#faf6ef; border:1px solid rgba(138,90,43,.16);
-  border-radius:10px; padding:.5rem .6rem; font-size:.86rem; display:flex; flex-direction:column; gap:.2rem; }
-.chat-line{ word-break:break-word; line-height:1.5; }
-.chat-line b{ font-weight:700; }
-.chip-row{ display:flex; flex-wrap:wrap; gap:.3rem; margin-top:.45rem; }
-.chip{ border:1px solid rgba(138,90,43,.25); background:#fffdf8; color:var(--ink); border-radius:999px;
-  padding:.2rem .6rem; font-size:.78rem; cursor:pointer; }
-.chip:hover{ background:#f3ead9; }
-.chip--emoji{ font-size:1rem; padding:.15rem .45rem; }
-.chat-input-row{ display:flex; gap:.4rem; margin-top:.5rem; }
-.chat-input-row .online-input{ flex:1; }
-.chat-input-row .online-btn{ flex:0 0 auto; }
 
 /* ===================== 事件横幅（将军 / 困毙 / 将死） ===================== */
-.event-banner{
-  position:absolute; inset:0; display:none; flex-direction:column;
-  align-items:center; justify-content:center; gap:.45rem;
-  pointer-events:none; z-index:40;
-}
+.event-banner{ --c:#b3261b; position:absolute; inset:0; display:none; flex-direction:column; align-items:center; justify-content:center; gap:.5rem; pointer-events:none; z-index:40; }
 .event-banner--show{ display:flex; }
-.event-banner[data-type="check"]{ color:#b45309; }
-.event-banner[data-type="danger"]{ color:#c02626; }
-.event-banner[data-type="info"]{ color:#3f4fbf; }
-.event-banner__ring{
-  width:38%; min-width:84px; max-width:200px; aspect-ratio:1/1;
-  display:flex; align-items:center; justify-content:center;
-  border-radius:50%; border:3px solid currentColor;
-  background:radial-gradient(closest-side, rgba(255,255,255,.95), rgba(255,255,255,.72) 66%, rgba(255,255,255,0) 72%);
-  box-shadow:0 0 0 6px rgba(255,255,255,.30), 0 10px 26px rgba(0,0,0,.18);
-}
-.event-banner--show .event-banner__ring{
-  animation:eventPop .42s cubic-bezier(.2,1.5,.4,1) both, eventPulse 1.6s ease-in-out .5s infinite;
-}
-.event-banner__text{
-  font-family:"KaiTi","STKaiti","Kaiti SC","Noto Serif SC",serif;
-  font-size:clamp(22px,6.2vmin,50px); font-weight:800; letter-spacing:.1em; text-indent:.1em;
-  text-shadow:0 2px 6px rgba(0,0,0,.18); white-space:nowrap;
-}
-.event-banner__sub{ font-size:.82rem; font-weight:700; color:#5c5c66; text-shadow:0 1px 2px rgba(255,255,255,.7); }
-.event-banner--out{ animation:eventOut .34s ease forwards; }
-.event-banner--out .event-banner__ring{ animation:none; }
-@keyframes eventPop{ from{ transform:scale(.35); opacity:0; } to{ transform:scale(1); opacity:1; } }
-@keyframes eventPulse{ 0%,100%{ transform:scale(1); } 50%{ transform:scale(1.06); } }
-@keyframes eventOut{ to{ opacity:0; transform:scale(.9); } }
-@media (prefers-reduced-motion: reduce){
-  .event-banner--show .event-banner__ring{ animation:none; }
-  .event-banner--out{ animation:none; }
-}
+.event-banner[data-type="info"]{ --c:#3a4a9c; }
+.event-banner__ring{ width:clamp(104px, 34%, 230px); aspect-ratio:1; display:flex; align-items:center; justify-content:center; border-radius:50%;
+  color:var(--c); background:radial-gradient(circle at 40% 30%, #fffaf0, #f3dfb8); border:4px solid var(--c); outline:1.5px solid var(--c); outline-offset:-11px;
+  box-shadow:0 12px 34px rgba(40,18,2,.5); animation:pop .32s cubic-bezier(.2,1.4,.4,1) both; }
+.event-banner__text{ font:400 clamp(24px, 6.4vmin, 54px)/1 var(--kai); -webkit-text-stroke:.02em currentColor; white-space:nowrap; }
+.event-banner[data-long] .event-banner__text{ width:2em; font-size:clamp(24px, 5.6vmin, 50px); line-height:1.12; white-space:normal; text-align:center; }
+.event-banner__sub{ padding:.2rem .8rem; border-radius:99px; background:rgba(38,22,8,.82); color:#fff3da; font-size:.875rem; font-weight:600; }
+.event-banner__sub:empty{ display:none; }
+.event-banner--out{ opacity:0; transition:opacity .3s; }
+@keyframes pop{ from{ transform:scale(.5); opacity:0; } }
 
-/* ===================== 控制区头部：「轮到谁」胶囊 + 状态 + 倒计时（一行，省高度） ===================== */
-.ctrl-head{ display:flex; align-items:center; gap:.5rem; flex-wrap:wrap; }
-.turn-pill{
-  display:inline-flex; align-items:center; gap:.3rem;
-  padding:.22rem .62rem; border-radius:999px; border:2px solid transparent;
-  font-weight:800; font-size:.95rem; line-height:1.25; background:#f3f4f6; color:#374151;
-  transition:background .2s ease, color .2s ease, border-color .2s ease;
+/* ===================== 玩家卡 ===================== */
+.seat{ --c:var(--p0); display:grid; grid-template-columns:auto minmax(0,1fr); grid-template-areas:"badge main" "badge info"; column-gap:8px; align-items:center; align-content:center;
+  padding:5px 9px 5px 6px; border-radius:var(--r-s); background:var(--surface); box-shadow:var(--shadow), inset 0 0 0 1px var(--line); transition:box-shadow var(--t), opacity var(--t); }
+.seat[data-p="1"]{ --c:var(--p1); } .seat[data-p="2"]{ --c:var(--p2); } .seat[data-p="3"]{ --c:var(--p3); }
+.seat__badge{ grid-area:badge; font-size:1.05rem; }
+.seat__main{ grid-area:main; display:flex; align-items:center; gap:6px; min-width:0; }
+.seat__name{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:.875rem; line-height:1.35; color:var(--c); }
+.seat__tag{ flex:none; padding:0 .4rem; border-radius:99px; background:var(--surface-2); color:var(--muted); font-size:.6875rem; line-height:1.5; }
+.seat__tag:empty{ display:none; }
+.seat__info{ grid-area:info; display:flex; gap:6px; font-size:.75rem; line-height:1.35; color:var(--muted); white-space:nowrap; }
+.seat__lost{ display:flex; gap:1px; overflow:hidden; font-family:var(--kai); line-height:1.35; color:var(--c); }
+/* 手机：被吃的棋子跟在剩余数后面，卡片高度固定，吃子时棋盘不会被顶动 */
+@media not all and (min-width:900px) and (min-height:521px){
+  .seat{ grid-template-areas:"badge main main" "badge info lost"; grid-template-columns:auto auto minmax(0,1fr); }
+  .seat__lost{ grid-area:lost; font-size:.75rem; opacity:.85; }
+  .seat__team{ display:none; }
 }
-/* 四色胶囊（由 GameEngine 写入 data-p） */
-.turn-pill[data-p="0"]{ background:#fee2e2; color:#b91c1c; border-color:#fca5a5; }
-.turn-pill[data-p="1"]{ background:#dbeafe; color:#1d4ed8; border-color:#93c5fd; }
-.turn-pill[data-p="2"]{ background:#dcfce7; color:#15803d; border-color:#86efac; }
-.turn-pill[data-p="3"]{ background:#e5e7eb; color:#111827; border-color:#9ca3af; }
-.ctrl-status{ font-size:.8rem; color:var(--muted); }
-.turn-timer-wrap{ margin-left:auto; }
-.turn-timer{ font-variant-numeric:tabular-nums; font-weight:700; color:var(--muted); letter-spacing:.04em; }
-.turn-timer.timer--red{ color:#dc2626; animation:timerPulse 1s ease-in-out infinite; }
-@keyframes timerPulse{ 0%,100%{ opacity:1; } 50%{ opacity:.45; } }
-/* 倒计时进度条（与倒计时同步显隐） */
-.turn-bar-row{ height:4px; border-radius:999px; background:#eceae5; overflow:hidden; margin-top:.5rem; }
-.turn-bar-row > i{ display:block; height:100%; width:100%; border-radius:999px;
-  background:linear-gradient(90deg,#16a34a,#84cc16); transition:width 1s linear; }
-.turn-bar-row > i.timer--red{ background:linear-gradient(90deg,#dc2626,#f97316); }
-
-/* 落点提示：默认「可走=小圆点 / 可吃=红环」（触屏没有 hover，保持原样）。
-   桌面把鼠标悬停在合法落点上时，才在该点显示半透明棋子预览。纯伪元素实现，不需要 JS 清理。
-   用 any-* 而非 hover/pointer：触屏笔记本上主指针可能被判为 coarse。 */
-.chess-cell.possible-move:hover{ --hint-c:#475569; }
-.chess-cell.possible-move:hover[data-hp="0"]{ --hint-c:#b91c1c; }
-.chess-cell.possible-move:hover[data-hp="1"]{ --hint-c:#1d4ed8; }
-.chess-cell.possible-move:hover[data-hp="2"]{ --hint-c:#15803d; }
-.chess-cell.possible-move:hover[data-hp="3"]{ --hint-c:#334155; }
-@media (any-hover: hover) and (any-pointer: fine){
-  .chess-cell.possible-move:hover::before{
-    content:attr(data-hint);
-    position:absolute; left:50%; top:50%; transform:translate(-50%,-50%);
-    width:2.5rem; height:2.5rem; border-radius:50%;
-    display:flex; align-items:center; justify-content:center;
-    font-family:"KaiTi","STKaiti","Kaiti SC","Noto Serif SC",serif; font-weight:800; font-size:1.25rem;
-    opacity:.42; pointer-events:none; border:2px solid var(--hint-c);
-    background:rgba(255,255,255,.5); color:var(--hint-c);
-    box-shadow:0 4px 10px -4px rgba(0,0,0,.35);
-  }
-  .chess-cell.possible-move:hover::after{ display:none; }   /* 悬停时不再叠小圆点 */
-  html[data-theme="dark"] .chess-cell.possible-move:hover::before{ background:rgba(255,255,255,.14); }
+.seat--active{ box-shadow:var(--shadow), inset 0 0 0 2px var(--turn), 0 0 14px -2px var(--turn); }
+.seat--active.seat--mine{ box-shadow:var(--shadow), inset 0 0 0 2px var(--mine), 0 0 14px -2px var(--mine); }
+.seat--out{ opacity:.55; }
+.seat--out .seat__badge{ filter:grayscale(1); }
+@media (min-width:900px) and (min-height:521px){
+  .seat{ grid-template-areas:"badge main" "badge info" "lost lost"; column-gap:12px; padding:12px 14px; border-radius:var(--r); }
+  .seat__badge{ font-size:1.5rem; }
+  .seat__name{ font-size:1.0625rem; }
+  .seat__info{ font-size:.8125rem; }
+  .seat__team:not(:empty)::after{ content:" ·"; }
+  .seat__lost{ grid-area:lost; flex-wrap:wrap; gap:4px; min-height:26px; margin-top:10px; }
+  .seat__lost span{ display:flex; align-items:center; justify-content:center; width:24px; height:24px; border:1px solid currentColor; border-radius:50%; font-size:.875rem; opacity:.72; }
 }
+@media (orientation:landscape) and (max-height:520px){ .seat{ padding:3px 8px 3px 4px; } }
 
-/* ===================== 应用设置：深色模式 ===================== */
-html[data-theme="dark"]{
-  --bg:#141210; --ink:#ece5d8; --muted:#a79b8b;
-  --walnut:#3a2413; --walnut-2:#5a3a1e;
-  --board-a:#2b2622; --board-b:#231e1a; --board-frame:#5a3a1e;
-  --grain:rgba(255,255,255,.035);
-  --red:#e26a5f; --blue:#6fa4e8; --green:#53c894; --black:#cbc4b8;
-  --accent:#128f85;
-  --shadow:0 8px 24px -8px rgba(0,0,0,.75), 0 2px 6px -2px rgba(0,0,0,.6);
+/* ===================== 按钮 ===================== */
+.btn{ display:inline-flex; align-items:center; justify-content:center; gap:.4rem; min-height:44px; padding:.4rem .9rem; border-radius:var(--r-s); white-space:nowrap;
+  background:var(--surface); color:var(--ink); box-shadow:inset 0 0 0 1px var(--line), 0 1px 2px rgba(60,35,10,.12); font-size:.9375rem; font-weight:600; transition:background var(--t), transform var(--t), opacity var(--t); }
+.btn:hover:not(:disabled){ background:var(--surface-2); }
+.btn:active:not(:disabled){ transform:scale(.97); }
+.btn:disabled{ opacity:.45; cursor:default; }
+.btn--primary{ background:linear-gradient(var(--primary), var(--primary-2)); color:var(--on-primary); box-shadow:0 2px 5px -1px rgba(50,26,6,.5); }
+.btn--primary:hover:not(:disabled){ background:var(--primary); }
+.btn--danger{ color:var(--danger); }
+.btn--small{ min-height:36px; padding:.25rem .75rem; font-size:.875rem; }
+
+.actions{ display:grid; grid-template-columns:1.35fr 1fr 1fr 1fr; gap:8px; }
+.actions .btn{ padding-inline:.3rem; font-size:.875rem; }
+@media (orientation:landscape), (orientation:portrait) and (min-width:640px){
+  .actions{ grid-template-columns:repeat(3, minmax(0,1fr)); }
+  .actions .btn--primary{ grid-column:1 / -1; font-size:1rem; }
 }
-html[data-theme="dark"] body{ background:var(--bg); }
-html[data-theme="dark"] .bg-white{ background:#211d19; color:var(--ink); }
-html[data-theme="dark"] .text-gray-500,
-html[data-theme="dark"] .text-gray-600{ color:var(--muted); }
-html[data-theme="dark"] .text-red-800{ color:var(--red); }
-html[data-theme="dark"] main h3{ color:#dcc6a4; }
-html[data-theme="dark"] header p{ color:#cdb695; }
-html[data-theme="dark"] .modal-box{ background:#211d19; color:var(--ink); }
-html[data-theme="dark"] .replay-bar{ background:#1c1815; border-color:rgba(160,120,70,.25); }
-html[data-theme="dark"] .online-input{ background:#1a1613; border-color:#3a3128; color:var(--ink); }
-html[data-theme="dark"] .online-label,
-html[data-theme="dark"] .online-status{ color:var(--muted); }
-html[data-theme="dark"] .online-status--error{ color:#f87171; }
-html[data-theme="dark"] .online-status--ok{ color:#4ade80; }
-html[data-theme="dark"] .online-roster{ color:#c9c0b2; }
-html[data-theme="dark"] .move-history > div{ background:#1a1613; border-color:#3a3128; }
-html[data-theme="dark"] .setup-group{ border-bottom-color:#3a3128; }
-html[data-theme="dark"] .rules-body{ color:#d4cabc; }
-html[data-theme="dark"] .rules-body h4{ color:#ece5d8; }
-html[data-theme="dark"] .rules-body code{ background:#2a241e; }
-html[data-theme="dark"] .setup-mode.active{ outline-color:#ece5d8; }
-html[data-theme="dark"] #chessBoard{ box-shadow:var(--shadow), inset 0 0 0 3px rgba(255,255,255,.06); }
-html[data-theme="dark"] .chess-cell:focus-visible{ outline-color:#60a5fa; box-shadow:0 0 0 2px #000; }
-html[data-theme="dark"] .pc{ border-color:rgba(255,255,255,.10); }
-html[data-theme="dark"] .pc--red{ background:#3a201d; }
-html[data-theme="dark"] .pc--blue{ background:#1d2a3a; }
-html[data-theme="dark"] .pc--green{ background:#173026; }
-html[data-theme="dark"] .pc--black{ background:#2a2723; }
-html[data-theme="dark"] .cap{ background:rgba(255,255,255,.03); border-color:rgba(255,255,255,.12); }
-html[data-theme="dark"] .replay-move--active{ background:rgba(83,200,148,.22); }
-html[data-theme="dark"] .link-btn{ color:#7fd0c4; }
-html[data-theme="dark"] .modal-x{ color:var(--muted); }
-html[data-theme="dark"] .modal-x:hover{ background:#2e271f; color:var(--ink); }
-html[data-theme="dark"] .draw-prompt__box{ background:#211d19; color:var(--ink); }
-html[data-theme="dark"] .turn-timer.timer--red{ color:#f87171; }
-html[data-theme="dark"] .chat-log{ background:#1a1613; border-color:#3a3128; }
-html[data-theme="dark"] .chip{ background:#241f1a; border-color:#3a3128; color:var(--ink); }
-html[data-theme="dark"] .chip:hover{ background:#2e271f; }
-html[data-theme="dark"] .event-banner__ring{
-  background:radial-gradient(closest-side, rgba(30,26,22,.95), rgba(30,26,22,.70) 66%, rgba(30,26,22,0) 72%);
-  box-shadow:0 0 0 6px rgba(0,0,0,.35), 0 10px 26px rgba(0,0,0,.5);
+@media (orientation:landscape) and (max-width:1100px){ .actions .btn:not(.btn--primary){ flex-direction:column; gap:0; font-size:.75rem; } }
+@media (orientation:landscape) and (max-height:520px){ .actions{ gap:5px; } .btn{ min-height:38px; } .actions .btn--primary{ font-size:.875rem; } }
+
+/* 回放时取代操作按钮，所以不会挡住棋盘和走法列表 */
+.side:has(#replayBar:not(.hidden)) .actions{ display:none; }
+.replay-bar{ display:grid; grid-template-columns:repeat(4, 1fr) 1.4fr; gap:6px; }
+.replay-bar .btn{ padding-inline:.2rem; }
+.replay-bar__status{ grid-column:1 / -1; font-size:.8125rem; color:var(--muted); text-align:center; font-variant-numeric:tabular-nums; }
+@media (orientation:landscape){ .replay-bar{ grid-template-columns:repeat(4, 1fr); } .replay-bar .btn--primary{ grid-column:1 / -1; } }
+
+/* ===================== 面板：联机状态、走子记录 ===================== */
+.panel{ display:flex; flex-direction:column; min-height:0; padding:12px 14px; border-radius:var(--r); background:var(--surface); box-shadow:var(--shadow), inset 0 0 0 1px var(--line); }
+.panel__title{ margin-bottom:.4rem; font-size:.875rem; font-weight:700; }
+.move-history{ flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain; font-size:.875rem; font-variant-numeric:tabular-nums; }
+.move-history > div{ padding:.22rem .5rem; border-radius:6px; }
+.move-history > .move-line{ border-bottom-width:1px; border-radius:0; }
+.move-history > .move-empty + .move-line{ border-radius:6px; background:var(--surface-2); font-weight:700; }
+.move-empty{ font-size:.8125rem; color:var(--muted); }
+.move-history > .move-subhead{ margin-top:.5rem; padding-top:.5rem; border-top:1px dashed var(--line); border-radius:0; font-size:.75rem; color:var(--muted); }
+.move-line--undo{ opacity:.75; }
+.replay-move{ cursor:pointer; }
+.replay-move:hover{ background:var(--surface-2); }
+.replay-move--past{ opacity:.6; }
+.replay-move--active{ background:var(--surface-2); box-shadow:inset 3px 0 0 currentColor; font-weight:700; }
+/* 手机竖屏：记录排成一行横向滚动；回放的走法列表仍是竖列表 */
+@media (orientation:portrait) and (max-width:639px){
+  .panel{ padding:8px 10px; }
+  .move-history:not(:has(.replay-move)){ display:flex; gap:4px; overflow:auto hidden; padding-bottom:2px; }
+  .move-history:not(:has(.replay-move)) > div{ flex:none; margin:0; padding-block:.2rem; border:0; }
+  .move-history:has(.replay-move){ max-height:34dvh; }
 }
-html[data-theme="dark"] .event-banner__sub{ color:#d7d2ca; }
-html[data-theme="dark"] .event-banner[data-type="check"]{ color:#f0b24a; }
-html[data-theme="dark"] .event-banner[data-type="danger"]{ color:#ff6b6b; }
-html[data-theme="dark"] .event-banner[data-type="info"]{ color:#8fa2ff; }
-
-/* ===================== 棋盘皮肤（独立于深色模式；皮肤优先） ===================== */
-html[data-skin="jade"]{ --board-a:#e9f4e5; --board-b:#d6ecd0; --board-frame:#2f6b4f; --grain:rgba(47,107,79,.05); }
-html[data-skin="ink"]{ --board-a:#e9e6e0; --board-b:#dbd6cd; --board-frame:#3a3630; --grain:rgba(58,54,48,.05); }
-html[data-skin="lake"]{ --board-a:#e5eef9; --board-b:#d2e3f4; --board-frame:#2b5d8a; --grain:rgba(43,93,138,.05); }
-
-/* ===================== 小屏（≤1023px）：单列、收紧，尽量一屏放下 ===================== */
-@media (max-width: 1023px){
-  header{ --pad:4px; }
-  header h1{ font-size:1.05rem; line-height:1.5rem; }
-  header p{ display:none; }                       /* 小屏收起副标题（版本号） */
-  main{ padding:8px calc(env(safe-area-inset-right,0px) + 12px) 8px calc(env(safe-area-inset-left,0px) + 12px); }
-  main > .flex{ gap:8px; }
-  #boardCol{ order:-1; }
-  main .bg-white.rounded-lg.p-4{ padding:.6rem .7rem; }
-  main .bg-white h3{ font-size:.9rem; margin-bottom:.25rem; }
-  .modal-box{ max-height:92vh; max-height:min(92dvh, 100%); }
-
-  .online-btn{ min-height:40px; padding:.45rem .55rem; font-size:.82rem; }
-  .online-row{ gap:.4rem; margin-top:.45rem; }
-  .online-btn--start, .online-btn--copy, .online-btn--leave{ width:auto; margin-top:0; }
-  .online-row--tools .online-btn, .online-btn--leave, .online-btn--start{ flex:1; }   /* 一行放三个 */
-
-  /* 玩家信息：2×2 → 一行四格 */
-  .piece-counts{ grid-template-columns:repeat(4,1fr); gap:.25rem; margin-bottom:.3rem; }
-  .pc{ flex-direction:column; align-items:center; gap:0; padding:.22rem .1rem; font-size:.7rem; }
-  .captured-tray{ margin-top:.15rem; }
-
-  /* 移动历史：竖向长列表 → 单行横向滚动条（省高度，仍能看到最近几手） */
-  .move-history{ flex-direction:row; max-height:none; overflow-x:auto; overflow-y:hidden; margin-top:.15rem; padding-bottom:2px; }
-  .move-history > div{ flex:0 0 auto; }
-  .move-history > p{ white-space:nowrap; }
-  /* 例外：回放走法列表复用同一个 #moveHistory，它是带序号的竖列表，必须保持竖向滚动 */
-  .move-history:has(.replay-move){ flex-direction:column; overflow-x:hidden; overflow-y:auto; max-height:38vh; }
-  .move-history:has(.replay-move) > div{ flex:initial; }
-
-  #chessBoard{ --pad:8px; }
+/* 平板竖屏：记录用掉棋盘以下剩余的高度，整页刚好放下 */
+@media (orientation:portrait) and (min-width:640px){
+  body{ --side:min(var(--avail), var(--svh) - 360px); }
+  .move-history{ max-height:max(5rem, var(--svh) - min(var(--avail), var(--svh) - 360px) - 290px); }
 }
+@media (orientation:landscape) and (max-height:520px){ .panel{ padding:7px 9px; } .move-history{ font-size:.8125rem; } }
+
+.roster{ display:grid; gap:4px; }
+.roster:empty{ display:none; }
+.roster:not(:empty){ margin-block:.5rem; }
+.roster__row{ display:flex; align-items:center; gap:6px; min-height:32px; font-size:.875rem; }
+.roster__dots{ display:flex; gap:2px; flex:none; }
+.roster__dots i{ width:10px; height:10px; border-radius:50%; background:currentColor; }
+.roster__dots i.none{ background:none; border:1.5px dashed var(--muted); }
+.roster__name{ min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600; }
+.roster__role{ flex:none; margin-right:auto; font-size:.75rem; color:var(--muted); }
+.roster__row--away{ opacity:.6; }
+.roster .btn{ min-height:32px; padding:0 .6rem; font-size:.75rem; }
+
+/* ===================== 弹窗 ===================== */
+.modal-overlay, .draw-prompt{ position:fixed; inset:0; display:flex; align-items:center; justify-content:center; background:rgba(30,16,4,.55);
+  padding:calc(var(--st) + 12px) calc(var(--sr) + 12px) calc(var(--sb) + 12px) calc(var(--sl) + 12px); }
+.modal-overlay{ z-index:1000; }
+#confirmModal{ z-index:1150; }   /* 二次确认盖住任何其它弹窗 */
+.draw-prompt{ z-index:1200; }
+.modal-box{ position:relative; width:100%; max-width:27rem; max-height:100%; overflow-y:auto; overscroll-behavior:contain; padding:1.1rem 1.25rem 1.25rem;
+  border-radius:18px; background:var(--surface); box-shadow:0 24px 60px -16px rgba(20,8,0,.7); animation:rise .2s cubic-bezier(.2,.8,.3,1); }
+@keyframes rise{ from{ transform:translateY(12px); opacity:0; } }
+.modal-box--small{ max-width:22rem; }
+.modal-box--wide{ max-width:40rem; }
+.modal-box:focus{ outline:none; }   /* 打开时焦点落在弹窗本体上（读屏与 Tab 起点），不画焦点框 */
+.modal-head{ display:flex; align-items:center; justify-content:space-between; margin-bottom:.8rem; }
+.modal-title{ font-size:1.1875rem; font-weight:700; }
+.modal-text{ margin:.5rem 0; white-space:pre-line; overflow-wrap:anywhere; }
+.modal-x{ display:flex; align-items:center; justify-content:center; width:40px; height:40px; margin:-6px -8px -6px 0; border-radius:50%; color:var(--muted); }
+.modal-x:hover{ background:var(--surface-2); color:var(--ink); }
+.modal-actions{ display:flex; gap:10px; margin-top:1.1rem; }
+.modal-actions .btn, .row .btn{ flex:1; }
+.modal-actions:not(:has(> :not(.hidden))){ display:none; }
+.row{ display:flex; gap:10px; margin-top:.7rem; }
+.row:not(:has(> :not(.hidden))){ display:none; }
+.join-row{ display:flex; gap:8px; margin-top:.7rem; }
+.form-group{ margin-top:1rem; }
+.field-label{ display:block; margin:.8rem 0 .3rem; font-size:.8125rem; font-weight:600; color:var(--muted); }
+.input{ width:100%; min-width:0; min-height:44px; padding:.5rem .8rem; border-radius:var(--r-s); background:var(--surface-2); box-shadow:inset 0 0 0 1px var(--line); font-size:1rem; }
+.input:disabled{ opacity:.6; }
+select.input{ appearance:none; padding-right:2.2rem; text-overflow:ellipsis;
+  background:var(--surface-2) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238a7558' stroke-width='2.500' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") right .7rem center/1.1rem no-repeat; }
+#replayText{ font:.75rem/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; word-break:break-all; }
+@supports (-webkit-touch-callout:none){ #replayText{ font-size:1rem; } }   /* iOS 聚焦小于 16px 的输入框会放大整页 */
+
+.switch{ display:flex; align-items:center; gap:.7rem; min-height:44px; cursor:pointer; }
+.switch span{ order:-1; flex:1; }
+.switch input{ appearance:none; flex:none; position:relative; width:46px; height:27px; border-radius:99px; background:var(--muted); opacity:.55; cursor:inherit; transition:background var(--t), opacity var(--t); }
+.switch input::after{ content:""; position:absolute; top:3px; left:3px; width:21px; height:21px; border-radius:50%; background:#fff; transition:transform var(--t); }
+.switch input:checked{ background:var(--ok); opacity:1; }
+.switch input:checked::after{ transform:translateX(19px); }
+.switch input:disabled{ opacity:.3; }
+.form-group .switch{ margin-top:.5rem; font-size:.9375rem; }
+
+.mode-cards{ display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+.mode-card{ display:grid; justify-items:center; gap:.15rem; padding:1.1rem .5rem 1rem; border-radius:var(--r); background:var(--surface-2); box-shadow:inset 0 0 0 1px var(--line); transition:box-shadow var(--t), transform var(--t); }
+.mode-card .ico{ width:2.1rem; height:2.1rem; margin-bottom:.35rem; stroke-width:1.6; color:var(--primary); }
+.mode-card b{ font-size:1.0625rem; }
+.mode-card span{ font-size:.8125rem; color:var(--muted); }
+.mode-card:hover{ transform:translateY(-1px); }
+.mode-card[aria-pressed="true"]{ box-shadow:inset 0 0 0 2.5px var(--primary); }
+.room-card{ display:flex; align-items:center; justify-content:space-between; gap:8px; padding:.6rem .6rem .6rem .9rem; border-radius:var(--r-s); background:var(--surface-2); font-size:.875rem; }
+.room-card b{ display:block; font:700 1.25rem/1.2 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; letter-spacing:.06em; }
+#lobbyHint{ margin-top:.6rem; }
+
+.skins{ display:grid; grid-template-columns:repeat(4, 1fr); gap:10px; margin-bottom:1rem; }
+.skins legend{ margin-top:.4rem; }
+.skin{ display:grid; justify-items:center; gap:.3rem; font-size:.8125rem; cursor:pointer; }
+.skin input{ position:absolute; opacity:0; pointer-events:none; }
+.skin i{ width:100%; aspect-ratio:1.25; border:5px solid var(--frame-a); border-radius:var(--r-s); background:linear-gradient(var(--board-line) 0 0) center/70% 1px no-repeat, linear-gradient(var(--board-line) 0 0) center/1px 70% no-repeat, linear-gradient(150deg, var(--board-a), var(--board-b)); }
+.skin input:checked + i{ box-shadow:0 0 0 3px var(--surface), 0 0 0 5.5px var(--primary); }
+.skin input:focus-visible + i{ outline:3px solid var(--focus); outline-offset:6px; }
+
+.tabs{ position:sticky; top:-1.1rem; z-index:1; display:flex; gap:4px; margin:0 -4px; padding:4px; border-radius:var(--r-s); background:var(--surface-2); }
+.tabs button{ flex:1; min-height:38px; border-radius:7px; font-size:.9375rem; font-weight:600; color:var(--muted); }
+.tabs [aria-selected="true"]{ background:var(--surface); color:var(--ink); box-shadow:0 1px 3px rgba(60,35,10,.25); }
+.rules-body{ min-height:min(26rem, 60dvh); font-size:.9375rem; line-height:1.7; }
+.rules-body h4{ margin:1rem 0 .3rem; font-weight:700; }
+.rules-body ul{ display:grid; gap:.35rem; padding-left:1.1rem; list-style:disc; }
+.rules-body li::marker{ color:var(--muted); }
+code{ padding:0 .3rem; border-radius:4px; background:var(--surface-2); font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:.9em; }
+.moves{ display:grid; grid-template-columns:auto 1fr; gap:.6rem .9rem; align-items:center; margin-top:1rem; }
+.moves dt{ display:flex; gap:4px; font-size:1.15rem; }
+
+/* 结算 */
+.result{ padding-top:1.9rem; text-align:center; }
+.result .modal-x{ position:absolute; top:12px; right:16px; }
+.result::before{ content:""; position:absolute; inset:0 0 auto; height:7px; background:var(--win, var(--primary)); }
+.result__title{ font:400 2.1rem/1.2 var(--kai); -webkit-text-stroke:.015em currentColor; }
+.ranking{ display:grid; grid-template-columns:minmax(0,1fr); gap:6px; margin-top:1rem; padding:0; list-style:none; }
+.ranking li{ display:flex; align-items:center; gap:10px; padding:.45rem .8rem; border-radius:var(--r-s); background:var(--surface-2); text-align:left; }
+.ranking li:first-child{ box-shadow:inset 0 0 0 1.5px var(--win, var(--line)); font-weight:700; }
+.ranking i{ flex:none; width:1.6rem; font-style:normal; font-weight:700; color:var(--muted); font-variant-numeric:tabular-nums; }
+.ranking .disc{ font-size:.875rem; }
+.ranking span:last-child{ min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ranking:empty{ display:none; }
+.result__stats{ margin-top:.9rem; font-size:.875rem; color:var(--muted); }
+
+/* 聊天 */
+.chat-log{ display:grid; align-content:start; gap:2px; height:min(15rem, 34dvh); overflow-y:auto; padding:.6rem .8rem; border-radius:var(--r-s); background:var(--surface-2); font-size:.9375rem; }
+.chat-line{ overflow-wrap:anywhere; }
+.chip-row{ display:flex; flex-wrap:wrap; gap:6px; margin-top:.6rem; }
+.chip{ min-height:34px; padding:0 .75rem; border-radius:99px; background:var(--surface-2); box-shadow:inset 0 0 0 1px var(--line); font-size:.8125rem; }
+.chip:hover{ background:var(--surface); }
+.chip--emoji{ padding:0 .4rem; font-size:1.125rem; box-shadow:none; background:none; }
+
+/* ===================== 浮层：消息、新版本、启动失败 ===================== */
+.toast{ --c:#40342a; position:fixed; left:0; right:0; bottom:calc(var(--sb) + 1rem); z-index:1300; width:fit-content; max-width:min(28rem, calc(100vw - 2rem)); margin-inline:auto; padding:.6rem 1.1rem;
+  border-radius:99px; background:var(--c); color:#fff; font-size:.9375rem; font-weight:600; text-align:center; overflow-wrap:anywhere; box-shadow:0 8px 24px -6px rgba(20,8,0,.6); pointer-events:none; transition:transform .25s cubic-bezier(.3,.7,.3,1); }
+.toast--success{ --c:#1d6b45; } .toast--error{ --c:#a8281f; } .toast--warning{ --c:#8a5208; }
+.toast:has(div){ border-radius:var(--r-s); font-size:.875rem; text-align:left; }
+/* 横屏时让到右栏的走子记录上，不挡棋盘 */
+@media (orientation:landscape){ .toast{ left:auto; right:calc(var(--sr) + 12px); bottom:calc(var(--sb) + 7.5rem); } }
+@media (orientation:landscape) and (max-height:520px){ .toast{ bottom:calc(var(--sb) + 4rem); } }
+/* 开局时设置弹窗是打开的，所以新版本提示要在弹窗之上 */
+.update-bar{ position:fixed; left:50%; top:calc(var(--st) + 8px); transform:translateX(-50%); z-index:1250; display:flex; align-items:center; gap:8px; padding:6px 6px 6px 16px; white-space:nowrap; font-weight:600;
+  border-radius:99px; background:var(--surface); box-shadow:0 8px 24px -6px rgba(20,8,0,.6), inset 0 0 0 1px var(--line); }
+.update-bar .btn{ border-radius:99px; }
+.fatal{ position:fixed; inset:0; z-index:2000; display:grid; place-content:center; justify-items:center; gap:1rem; padding:1.5rem; background:var(--bg); text-align:center; }
+.fatal h2{ font-size:1.25rem; }
+
+/* 系统设置了“减少动态效果”：停掉所有动画与过渡（走子动画由脚本判断） */
+@media (prefers-reduced-motion:reduce){ *, ::before, ::after{ animation:none !important; transition:none !important; } }
 
 /* 放在最后：任何组件自带的 display 都不能让 .hidden 失效 */
 .hidden{ display:none !important; }

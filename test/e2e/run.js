@@ -126,8 +126,9 @@ class CDP {
           ? ['Fetch.fulfillRequest', { requestId: p.requestId, responseCode: 200, responseHeaders: [{ name: 'Content-Type', value: 'text/javascript' }], body: TRANSPORT.toString('base64') }]
           : ['Fetch.continueRequest', { requestId: p.requestId }];
         cdp.send(reply[0], reply[1], msg.sessionId).catch(() => {});
-      } else if (msg.method === 'Page.frameStartedLoading' && p.frameId === page.targetId) {
-        dropAll(page);   // 刷新/跳转：旧页面的连接消失
+      } else if (msg.method === 'Page.frameNavigated' && !p.frame.parentId) {
+        // 刷新/跳转：旧页面的连接消失。不能用 frameStartedLoading：机器忙时它会晚到，把刚进房的新页面踢掉
+        dropAll(page);
       }
     });
 
@@ -228,7 +229,7 @@ class CDP {
       await mouse('mouseMoved', b, { buttons: 1 });
       await mouse('mouseReleased', b, { clickCount: 1 });
       t('[拖拽] 按住拖到目标格走子', await p.wait('window.gameEngine.gameState.moveHistory.length === 3'));
-      t('[拖拽] 不残留跟随影子', (await p.eval('document.querySelectorAll(".drag-ghost").length')) === 0);
+      t('[拖拽] 落下后棋子归位', (await p.eval('[...document.querySelectorAll(".chess-piece")].filter(n => n.style.transform || n.classList.contains("dragging")).length')) === 0);
 
       // 重开一局造一个吃子局面走到位，刷新 → 继续 → 悔棋
       await p.eval(`(() => { const ge = window.gameEngine; ge.newGame({ mode: 'team' }); const gs = ge.gameState;
@@ -328,7 +329,7 @@ class CDP {
       await tap('cell-0-5');
       t('[触摸] 轻点走子', await p.wait('window.gameEngine.gameState.moveHistory.length === 1'));
 
-      // 手机上看回放：逐手查看不带着页面滚动；滚到底时最后一手不被控制条挡住
+      // 手机上看回放：逐手查看不带着页面滚动；滚到底时最后一手看得见，不被控制条挡住
       await p.eval(`(() => { const ge = window.gameEngine;
         while (ge.gameState.moveHistory.length < 30) {
           const gs = ge.gameState, own = gs.board.flat().filter(q => q && q.player === gs.currentPlayer);
@@ -339,9 +340,41 @@ class CDP {
       for (let i = 0; i < 25; i++) await p.eval('document.getElementById("replayNextBtn").click()');
       t('[回放] 逐手查看时页面不跟着滚', (await p.eval('window.scrollY')) === 0);
       await p.eval('document.getElementById("replayLastBtn").click(); window.scrollTo(0, 99999)');
-      const gap = await p.eval(`document.getElementById('replayBar').getBoundingClientRect().top
-        - [...document.querySelectorAll('.replay-move')].pop().getBoundingClientRect().bottom`);
-      t('[回放] 最后一手不被控制条挡住', gap >= 0, gap);
+      const seen = await p.eval(`(() => { const row = [...document.querySelectorAll('.replay-move')].pop().getBoundingClientRect();
+        const list = document.getElementById('moveHistory').getBoundingClientRect(), bar = document.getElementById('replayBar').getBoundingClientRect();
+        return { row: [row.top, row.bottom], list: [list.top, list.bottom], bar: [bar.top, bar.bottom], h: innerHeight,
+          ok: row.top >= list.top - 1 && row.bottom <= list.bottom + 1 && row.bottom <= innerHeight && (bar.bottom <= row.top || bar.top >= row.bottom) }; })()`);
+      t('[回放] 最后一手看得见，不被控制条挡住', seen.ok, J(seen));
+      await p.close();
+    }
+
+    // ================= 布局：各尺寸不横向溢出，横屏一屏放下；长昵称不撑破界面 =================
+    {
+      const p = await newPage();
+      await startLocal(p);
+      await p.eval(`(() => { const s = window.onlineSession, long = '一个很长很长很长的昵称';
+        s.seatList = () => [0, 1, 2, 3].map(c => ({ key: 'k' + c, name: long, colors: [c], online: true })); s.active = true;
+        window.gameInterface.updateOnlinePanel(); s.view.unread = 12; s.view._updateChatButton(); window.gameEngine.updateUI(); })()`);
+      const layout = () => p.eval(`(() => { const box = s => document.querySelector(s).getBoundingClientRect(), board = box('#chessBoard'), d = document.documentElement;
+        const bad = [];
+        if (d.scrollWidth > innerWidth) bad.push('横向溢出');
+        if (board.width < 200 || Math.abs(board.width - board.height) > 1) bad.push('棋盘 ' + board.width + 'x' + board.height);
+        if (innerWidth > innerHeight && (d.scrollHeight > innerHeight || box('#surrenderBtn').bottom > innerHeight || box('#seat2').bottom > innerHeight)) bad.push('横屏放不下');
+        const shown = s => [...document.querySelectorAll(s)].filter(n => n.getClientRects().length).map(n => n.getBoundingClientRect());
+        if (shown('.topbar__status > *').some(a => shown('.topbar__tools > *').some(b => a.right > b.left + 1 && a.left < b.right - 1 && a.bottom > b.top + 1 && a.top < b.bottom - 1))) bad.push('顶栏重叠');
+        for (const n of document.querySelectorAll('.seat, .btn, .ranking li')) { if (!n.getClientRects().length) continue;
+          const r = n.getBoundingClientRect(), o = n.parentElement.getBoundingClientRect(); if (n.scrollWidth > n.clientWidth + 1 || r.right > innerWidth || (n.tagName === 'LI' && r.right > o.right + 1)) bad.push(n.id || n.className || n.tagName); }
+        return bad.join(); })()`);
+      const bad = [];
+      for (const [width, height] of [[360, 640], [390, 844], [820, 1180], [667, 375], [844, 390], [1024, 768], [1280, 720], [1920, 1080]]) {
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 900 }, p.sid);
+        await sleep(120);
+        await p.eval('Object.assign(window.gameEngine.gameState, { winner: "TEAM1", ranking: ["TEAM1", "TEAM2"] }); window.gameEngine.showGameResult()');
+        const found = await layout();
+        await hideModals(p);
+        if (found) bad.push(`${width}x${height}: ${found}`);
+      }
+      t('[布局] 各尺寸不溢出、不重叠', !bad.length, bad.join(' | '));
       await p.close();
     }
 
@@ -364,7 +397,10 @@ class CDP {
           await g.click('#joinRoomBtn');
         } else g = await newPage(null, `${BASE}?room=${room}`);
         guests.push(g);
-        t(`[联机] 玩家${i + 1} 加入`, await host.wait(`window.onlineSession.participants.filter(p => p.id).length === ${i + 2}`));
+        const joined = await host.wait(`window.onlineSession.participants.filter(p => p.id).length === ${i + 2}`);
+        const side = p => p.eval(`(s => ({ active: s.active, room: s.roomId, self: s.selfId, host: s.hostId, roster: !!s.roster, issue: s._joinIssue,
+          peers: s.room ? Object.keys(s.room.getPeers()) : null, seats: s.participants.map(q => q.id), lib: typeof Trystero, hidden: document.hidden }))(window.onlineSession)`);
+        t(`[联机] 玩家${i + 1} 加入`, joined, joined ? '' : J({ host: await side(host), guest: await side(g), errors: [host.errors, g.errors] }));
       }
       const all = [host, ...guests];
       await host.click('#startOnlineBtn');
@@ -396,6 +432,7 @@ class CDP {
 
       // 聊天内容只当文本
       await byColor[1].eval('window.onlineSession.sendChat(\'<img src=x onerror="window.__pwned=1">\')');
+      t('[联机] 未读数有无障碍名称', await host.wait('document.getElementById("chatOpenBtn").getAttribute("aria-label") === "聊天，1 条未读"'));
       t('[联机] 聊天显示为纯文本', await host.wait('document.querySelector("#chatLog .chat-line") && document.querySelector("#chatLog .chat-line").textContent.includes("<img")')
         && !(await host.eval('!!window.__pwned || !!document.querySelector("#chatLog img")')));
 
@@ -434,6 +471,19 @@ class CDP {
         for (const g of rest) await g.wait('window.gameEngine.gameState.gamePhase === "playing"');
         t('[联机] 第二局历史清空且同步', (await converge(rest)) && (await resigner.eval('window.gameEngine.gameState.moveHistory.length')) === 0
           && !(await resigner.eval('!document.getElementById("resultModal").classList.contains("hidden")')));
+
+        // 结算窗口开着时房主离开：接任者的窗口里要能直接开下一局
+        const again = '!document.getElementById("resultModal").classList.contains("hidden") && !document.getElementById("resultAgainBtn").classList.contains("hidden")';
+        await resigner.eval('window.onlineSession.requestResign()');
+        t('[联机] 结算时只有房主能再开一局', await newHost.wait(again) && await resigner.wait('!document.getElementById("resultModal").classList.contains("hidden")') && !(await resigner.eval(again)));
+        await newHost.close();
+        const left = rest.filter(g => g !== newHost);
+        let ready = false;
+        for (let i = 0; i < 300 && !ready; i++) {
+          for (const g of left) if (await g.eval(`window.onlineSession.isHost && ${again}`)) ready = true;
+          await sleep(100);
+        }
+        t('[联机] 结算时换了房主，新房主能再开一局', ready);
       }
       for (const p of rest) t('[联机] 无页面报错', p.errors.length === 0, p.errors.slice(0, 3).join(' | '));
     }

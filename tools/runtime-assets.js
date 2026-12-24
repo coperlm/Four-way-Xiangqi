@@ -5,5 +5,5 @@
  */
 module.exports = {
   FILES: ['index.html', 'manifest.json', 'package.json', 'service-worker.js'],
-  DIRS: ['js', 'styles', 'vendor', 'assets/icons']
+  DIRS: ['js', 'styles', 'vendor', 'assets/icons', 'assets/board', 'assets/fonts']
 };
