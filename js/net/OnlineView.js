@@ -32,6 +32,7 @@ class OnlineView {
         on(this.el.start, 'click', () => s.startMatch());
         on(this.el.leave, 'click', () => s.leave());
         on(this.el.retry, 'click', () => s.retryConnect());
+        for (const type of ['pointerdown', 'keydown', 'wheel']) document.addEventListener(type, () => s.touch(), { passive: true });
         this._wireChat();
         this.syncSettings();
     }
@@ -78,11 +79,15 @@ class OnlineView {
         const s = this.session;
         const show = (node, on) => { if (node) node.classList.toggle('hidden', !on); };
         show(document.getElementById('roomCard'), s.active);
-        show(document.getElementById('joinRow'), !s.active);
-        show(el.create, !s.active);
-        show(el.leave, s.active);
+        show(document.getElementById('joinRow'), !s.inRoom);
+        show(el.create, !s.inRoom);
+        show(el.leave, s.inRoom);
         show(el.start, s.active && s.isHost);
-        show(el.retry, s.active && !s.isHost);
+        show(el.retry, s.inRoom && !s.isHost);
+        if (el.retry) {
+            el.retry.textContent = s.suspended ? '重新连接' : '重试连接';
+            el.retry.classList.toggle('btn--primary', !!s.suspended);
+        }
         if (el.start) {
             el.start.disabled = !s.canStart();
             el.start.textContent = s.inProgress() ? '对局进行中' : '开始对局';
