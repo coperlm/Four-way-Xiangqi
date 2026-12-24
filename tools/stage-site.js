@@ -39,6 +39,11 @@ function htmlRefs(html) {
   return [...html.matchAll(/(?:src|href)="([^"]+)"/g)].map(m => m[1]).filter(u => !/^(?:[a-z]+:|\/\/|#)/i.test(u));
 }
 
+/** 样式里引用的本地文件（木纹、字体），路径相对站点根 */
+function cssRefs(css) {
+  return [...css.matchAll(/url\("?(\.\.\/[^")]+)"?\)/g)].map(m => path.posix.join('styles', m[1]));
+}
+
 function listFiles(dir, prefix = '') {
   return fs.readdirSync(path.join(dir, prefix), { withFileTypes: true }).flatMap(e => {
     const rel = prefix + e.name;
@@ -71,7 +76,8 @@ function main() {
   });
   write('js/app.js', `${app.code}//# sourceMappingURL=app.js.map\n`);
   write('js/app.js.map', app.map);
-  write('styles/style.css', transformSync(read('styles/style.css'), { loader: 'css', minify: true, charset: 'utf8' }).code);
+  const css = read('styles/style.css');
+  write('styles/style.css', transformSync(css, { loader: 'css', minify: true, charset: 'utf8' }).code);
 
   const { version } = JSON.parse(read('package.json'));
   let bundled = false;
@@ -83,7 +89,7 @@ function main() {
   html = replaceOnce(html, '<span id="appVersion"></span>', `<span id="appVersion">v${version}</span>`);
   write('index.html', html.replace(/[ \t]*<!--[\s\S]*?-->\r?\n?/g, ''));
 
-  const precache = ['./', ...new Set([...htmlRefs(html), VENDOR])];
+  const precache = ['./', ...new Set([...htmlRefs(html), ...cssRefs(css), VENDOR])];
   const wanted = [...precache.slice(1), ...JSON.parse(read('manifest.json')).icons.map(i => i.src)];
   const missing = wanted.filter(f => !fs.existsSync(path.join(OUT, f)));
   if (missing.length) {

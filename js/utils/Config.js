@@ -7,6 +7,7 @@ class Config {
         TEAM1: [0, 1], // 红方 + 蓝方
         TEAM2: [2, 3]  // 绿方 + 黑方
     };
+    static TEAM_NAMES = { TEAM1: '红蓝队', TEAM2: '绿黑队' };
     
     // 对战模式
     static MODES = {
@@ -72,12 +73,12 @@ class Config {
         });
     }
     
-    // 玩家颜色配置
+    // 玩家颜色（样式表里用 .p0 – .p3 和 data-player 区分）
     static PLAYER_COLORS = {
-        0: { name: '红方', color: 'text-red-600' },
-        1: { name: '蓝方', color: 'text-blue-600' },
-        2: { name: '绿方', color: 'text-green-600' },
-        3: { name: '黑方', color: 'text-gray-800' }
+        0: { name: '红方' },
+        1: { name: '蓝方' },
+        2: { name: '绿方' },
+        3: { name: '黑方' }
     };
     
     // 棋子类型

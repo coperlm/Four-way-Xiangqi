@@ -89,31 +89,10 @@ class Utils {
                 text.textContent = message;
             }
             
-            // 设置颜色
-            toast.className = toast.className.replace(/bg-\w+-\d+/, '');
-            switch (type) {
-                case 'success':
-                    toast.classList.add('bg-green-500');
-                    break;
-                case 'error':
-                    toast.classList.add('bg-red-500');
-                    // 错误消息显示更长时间
-                    duration = Math.max(duration, 6000);
-                    break;
-                case 'warning':
-                    toast.classList.add('bg-yellow-500');
-                    duration = Math.max(duration, 4000);
-                    break;
-                default:
-                    toast.classList.add('bg-blue-500');
-            }
-            
-            // 调整toast大小以适应内容
-            if (message.length > 50 || message.includes('\n')) {
-                toast.classList.add('max-w-md', 'text-sm');
-            } else {
-                toast.classList.remove('max-w-md', 'text-sm');
-            }
+            toast.className = `toast toast--${type}`;
+            // 出错和警告显示更长时间
+            if (type === 'error') duration = Math.max(duration, 6000);
+            else if (type === 'warning') duration = Math.max(duration, 4000);
             
             // 显示消息
             toast.style.transform = 'translateY(0)';
@@ -121,7 +100,7 @@ class Utils {
             // 自动隐藏（移出屏幕足够远，含底部安全区）。只保留一个定时器：上一条提示的定时器不能提前收起这一条
             clearTimeout(Utils._toastTimer);
             Utils._toastTimer = setTimeout(() => {
-                toast.style.transform = 'translateY(calc(100% + 6rem))';
+                toast.style.transform = 'translateY(calc(100% + 10rem))';
             }, duration);
         }
     }
@@ -141,6 +120,7 @@ class Utils {
         if (txt) txt.textContent = headline || '';
         if (subEl) subEl.textContent = sub || '';
         el.dataset.type = type;
+        el.toggleAttribute('data-long', headline.length > 2);   // 四个字排成两行，像一方印章
         // 先移除再强制重排，保证每次都能重播入场动画
         el.classList.remove('event-banner--show', 'event-banner--out');
         void el.offsetWidth;

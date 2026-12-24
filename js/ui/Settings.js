@@ -29,8 +29,8 @@ class Settings {
             this.el.sound.addEventListener('change', () => this.setSound(this.el.sound.checked));
         }
         if (this.el.skin) {
-            this.el.skin.value = this.skin;
-            this.el.skin.addEventListener('change', () => this.setSkin(this.el.skin.value));
+            for (const radio of this.el.skin.querySelectorAll('input')) radio.checked = radio.value === this.skin;
+            this.el.skin.addEventListener('change', e => this.setSkin(e.target.value));
         }
         if (this.el.open && window.gameInterface) {
             this.el.open.addEventListener('click', () => window.gameInterface.openModal('settingsModal'));

@@ -228,7 +228,7 @@ class CDP {
       await mouse('mouseMoved', b, { buttons: 1 });
       await mouse('mouseReleased', b, { clickCount: 1 });
       t('[拖拽] 按住拖到目标格走子', await p.wait('window.gameEngine.gameState.moveHistory.length === 3'));
-      t('[拖拽] 不残留跟随影子', (await p.eval('document.querySelectorAll(".drag-ghost").length')) === 0);
+      t('[拖拽] 落下后棋子归位', (await p.eval('[...document.querySelectorAll(".chess-piece")].filter(n => n.style.transform || n.classList.contains("dragging")).length')) === 0);
 
       // 重开一局造一个吃子局面走到位，刷新 → 继续 → 悔棋
       await p.eval(`(() => { const ge = window.gameEngine; ge.newGame({ mode: 'team' }); const gs = ge.gameState;
@@ -328,7 +328,7 @@ class CDP {
       await tap('cell-0-5');
       t('[触摸] 轻点走子', await p.wait('window.gameEngine.gameState.moveHistory.length === 1'));
 
-      // 手机上看回放：逐手查看不带着页面滚动；滚到底时最后一手不被控制条挡住
+      // 手机上看回放：逐手查看不带着页面滚动；滚到底时最后一手看得见，不被控制条挡住
       await p.eval(`(() => { const ge = window.gameEngine;
         while (ge.gameState.moveHistory.length < 30) {
           const gs = ge.gameState, own = gs.board.flat().filter(q => q && q.player === gs.currentPlayer);
@@ -339,9 +339,41 @@ class CDP {
       for (let i = 0; i < 25; i++) await p.eval('document.getElementById("replayNextBtn").click()');
       t('[回放] 逐手查看时页面不跟着滚', (await p.eval('window.scrollY')) === 0);
       await p.eval('document.getElementById("replayLastBtn").click(); window.scrollTo(0, 99999)');
-      const gap = await p.eval(`document.getElementById('replayBar').getBoundingClientRect().top
-        - [...document.querySelectorAll('.replay-move')].pop().getBoundingClientRect().bottom`);
-      t('[回放] 最后一手不被控制条挡住', gap >= 0, gap);
+      const seen = await p.eval(`(() => { const row = [...document.querySelectorAll('.replay-move')].pop().getBoundingClientRect();
+        const list = document.getElementById('moveHistory').getBoundingClientRect(), bar = document.getElementById('replayBar').getBoundingClientRect();
+        return { row: [row.top, row.bottom], list: [list.top, list.bottom], bar: [bar.top, bar.bottom], h: innerHeight,
+          ok: row.top >= list.top - 1 && row.bottom <= list.bottom + 1 && row.bottom <= innerHeight && (bar.bottom <= row.top || bar.top >= row.bottom) }; })()`);
+      t('[回放] 最后一手看得见，不被控制条挡住', seen.ok, J(seen));
+      await p.close();
+    }
+
+    // ================= 布局：各尺寸不横向溢出，横屏一屏放下；长昵称不撑破界面 =================
+    {
+      const p = await newPage();
+      await startLocal(p);
+      await p.eval(`(() => { const s = window.onlineSession, long = '一个很长很长很长的昵称';
+        s.seatList = () => [0, 1, 2, 3].map(c => ({ key: 'k' + c, name: long, colors: [c], online: true })); s.active = true;
+        window.gameInterface.updateOnlinePanel(); s.view.unread = 12; s.view._updateChatButton(); window.gameEngine.updateUI(); })()`);
+      const layout = () => p.eval(`(() => { const box = s => document.querySelector(s).getBoundingClientRect(), board = box('#chessBoard'), d = document.documentElement;
+        const bad = [];
+        if (d.scrollWidth > innerWidth) bad.push('横向溢出');
+        if (board.width < 200 || Math.abs(board.width - board.height) > 1) bad.push('棋盘 ' + board.width + 'x' + board.height);
+        if (innerWidth > innerHeight && (d.scrollHeight > innerHeight || box('#surrenderBtn').bottom > innerHeight || box('#seat2').bottom > innerHeight)) bad.push('横屏放不下');
+        const shown = s => [...document.querySelectorAll(s)].filter(n => n.getClientRects().length).map(n => n.getBoundingClientRect());
+        if (shown('.topbar__status > *').some(a => shown('.topbar__tools > *').some(b => a.right > b.left + 1 && a.left < b.right - 1 && a.bottom > b.top + 1 && a.top < b.bottom - 1))) bad.push('顶栏重叠');
+        for (const n of document.querySelectorAll('.seat, .btn, .ranking li')) { if (!n.getClientRects().length) continue;
+          const r = n.getBoundingClientRect(), o = n.parentElement.getBoundingClientRect(); if (n.scrollWidth > n.clientWidth + 1 || r.right > innerWidth || (n.tagName === 'LI' && r.right > o.right + 1)) bad.push(n.id || n.className || n.tagName); }
+        return bad.join(); })()`);
+      const bad = [];
+      for (const [width, height] of [[360, 640], [390, 844], [820, 1180], [667, 375], [844, 390], [1024, 768], [1280, 720], [1920, 1080]]) {
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 900 }, p.sid);
+        await sleep(120);
+        await p.eval('Object.assign(window.gameEngine.gameState, { winner: "TEAM1", ranking: ["TEAM1", "TEAM2"] }); window.gameEngine.showGameResult()');
+        const found = await layout();
+        await hideModals(p);
+        if (found) bad.push(`${width}x${height}: ${found}`);
+      }
+      t('[布局] 各尺寸不溢出、不重叠', !bad.length, bad.join(' | '));
       await p.close();
     }
 

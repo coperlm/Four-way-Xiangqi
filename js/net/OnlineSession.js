@@ -625,7 +625,7 @@ class OnlineSession {
             : (this.myColors.length ? this.myColors.map(c => Config.PLAYER_COLORS[c].name).join('、') : '观战');
         let turn = this.started ? '' : (!this.isHost && !this.roster ? '正在寻找房主…' : '等待房主开始');
         if (this.started) {
-            if (gs.gamePhase === 'finished') turn = this.isHost ? '对局结束 · 可点「新游戏/房间状态」重开' : '对局结束 · 等待房主重开';
+            if (gs.gamePhase === 'finished') turn = this.isHost ? '对局结束 · 可点「房间」重开' : '对局结束 · 等待房主重开';
             else turn = `轮到 ${Config.PLAYER_COLORS[gs.currentPlayer].name}${this.myColors.includes(gs.currentPlayer) ? '（你）' : ''}`;
         }
         this.view.setStatus(`房间 ${this.roomId} · ${this._rulesSummary()} · ${this._countState()}\n你的角色：${role} · ${turn}`, 'ok');

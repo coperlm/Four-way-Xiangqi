@@ -115,7 +115,7 @@ class Replay {
     _setSigStatus(text, kind) {
         if (!this.el || !this.el.sig) return;
         this.el.sig.textContent = text;
-        this.el.sig.className = 'online-status ' + (kind === 'bad' ? 'online-status--error' : kind === 'ok' ? 'online-status--ok' : '');
+        this.el.sig.className = 'note' + (kind === 'bad' ? ' note--error' : kind === 'ok' ? ' note--ok' : '');
     }
 
     // ---------- 导入 ----------
@@ -133,11 +133,11 @@ class Replay {
             const data = this.parse(text);
             if (data.signature) {
                 if (!this.verify(data)) {
-                    this._setSigStatus('❌ 签名校验不通过：内容已被修改，已拒绝导入', 'bad');
+                    this._setSigStatus('校验不通过：内容被改动过，已拒绝导入', 'bad');
                     Utils.showMessage('回放签名不匹配（内容被修改过），已拒绝导入', 'error');
                     return;
                 }
-                this._setSigStatus('签名校验：通过 ✅', 'ok');
+                this._setSigStatus('校验通过', 'ok');
             } else {
                 this._setSigStatus('无签名（旧格式，无法校验）', 'warn');
                 Utils.showMessage('该回放没有签名（可能是旧格式或已被手动编辑），仅供参考', 'warning');
@@ -258,7 +258,6 @@ class Replay {
         this.active = true;
         br.setEnabled(false);
         this.goto(0);
-        this.ge.updateUI();
         if (this.el) {
             if (this.el.controls) this.el.controls.classList.remove('hidden');
             if (this.el.export) this.el.export.disabled = true;
@@ -275,21 +274,22 @@ class Replay {
         const br = this.ge.boardRenderer;
         br.gameState = this.replayState;
         br.renderPieces();
+        this.ge.updateUI();
         if (this.el && this.el.status) {
             const last = this.index > 0 ? this.descriptors[this.index - 1] : null;
-            this.el.status.textContent = `回放 ${this.index}/${this.moves.length} 步：${last ? Notation.span(last.from, last.to) : '初始局面'}`;
+            this.el.status.textContent = `${this.index} / ${this.moves.length} · ${last ? Notation.format(last) : '初始局面'}`;
         }
         this._renderMoveList();
     }
 
-    /** 在“移动历史”面板列出走法，高亮当前步，点击跳转 */
+    /** 在“走子记录”面板列出走法，高亮当前步，点击跳转 */
     _renderMoveList() {
         if (typeof document === 'undefined') return;
         const el = document.getElementById('moveHistory');
         if (!el) return;
         el.innerHTML = this.descriptors.map((d, i) => {
             const mark = i + 1 === this.index ? ' replay-move--active' : (i + 1 < this.index ? ' replay-move--past' : '');
-            return `<div class="text-sm replay-move${mark} ${Config.PLAYER_COLORS[d.player].color}" data-idx="${i + 1}">`
+            return `<div class="replay-move${mark} p${d.player}" data-idx="${i + 1}">`
                 + `${i + 1}. ${Utils.escapeHtml(Notation.format(d))}</div>`;
         }).join('');
         el.querySelectorAll('.replay-move').forEach(node => {

@@ -118,8 +118,10 @@ test('inject-ice：没有来源时写空列表，不把旧凭据带进发布产�
 test('inject-ice：配置账号密钥后换成新建的限时凭据，密钥不进产物也不打印', t => {
   const s = injectSetup(t);
   const stub = path.join(s.dir, 'stub.cjs');
+  let usage = `return { ok: true, json: async () => ({ quotaInGB: 20, usageInGB: 0.5 }) };`;
   const rotate = (reply, env = {}) => {
     fs.writeFileSync(stub, `globalThis.fetch = async (url, options) => {
+      if (url.includes('/current_usage')) { ${usage} }
       require('fs').writeFileSync(${JSON.stringify(path.join(s.dir, 'call.json'))}, JSON.stringify({ url, body: JSON.parse(options.body) }));
       ${reply}
     };`);
@@ -137,6 +139,13 @@ test('inject-ice：配置账号密钥后换成新建的限时凭据，密钥不�
   assert.strictEqual(call.url, 'https://demo.metered.live/api/v1/turn/credential?secretKey=account-key');
   assert.ok(call.body.expiryInSeconds > 0);
   assert.ok(!(res.stdout + res.stderr + fs.readFileSync(s.out, 'utf8')).includes('account-key'));
+  assert.match(res.stdout, /已用 0\.5 GB，额度 20 GB/);
+
+  // 用量只是参考：查不到也照常部署，且不泄露带密钥的地址
+  usage = `throw new TypeError('failed ' + url);`;
+  res = rotate(ok);
+  assert.strictEqual(res.status, 0, res.stderr);
+  assert.ok(!(res.stdout + res.stderr).includes('account-key'));
 
   // 换不成就让部署失败（线上保留上一份），不能悄悄退回长期凭据
   fs.rmSync(s.out);
@@ -166,7 +175,7 @@ test('版本号：package.json 与 package-lock.json 一致', () => {
 
 // ---- 暂存脚本 ----
 
-const RUNTIME = ['index.html', 'manifest.json', 'package.json', 'service-worker.js', 'js', 'styles', 'vendor', 'assets/icons'];
+const RUNTIME = ['index.html', 'manifest.json', 'package.json', 'service-worker.js', 'js', 'styles', 'vendor', 'assets/icons', 'assets/board', 'assets/fonts'];
 
 function stagingCopy(t) {
   const dir = tempCopy(t, [...RUNTIME, 'tools']);
@@ -192,6 +201,9 @@ test('stage-site：脚本合并成一个文件，缓存标识跟内容走、不�
   assert.ok(first.build.startsWith(version + '-'));
   new vm.Script(first.out('js/app.js'));
   assert.ok(!fs.existsSync(path.join(dir, '.site/js/main.js')), '合并后不再发布单个源文件');
+  for (const f of ['assets/fonts/chess-kai.woff2', 'assets/board/grain.webp']) {
+    assert.ok(first.out('service-worker.js').includes(`"${f}"`), `断网时也要有 ${f}`);
+  }
 
   // 只更换凭据不应让所有人收到“有新版本”
   fs.writeFileSync(path.join(dir, SECRETS), '[{"urls":"turn:a.example","username":"u","credential":"c"}]\n');

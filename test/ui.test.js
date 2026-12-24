@@ -43,7 +43,7 @@ function page(...extra) {
     el('confirmModalOk');
     el('confirmModalCancel');
     el('setupModal', 'modal-overlay hidden');
-    el('messageToast', 'bg-blue-500');
+    el('messageToast', 'toast');
     el('messageText');
 
     let now = 0, seq = 0;

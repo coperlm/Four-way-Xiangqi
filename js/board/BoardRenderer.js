@@ -8,20 +8,12 @@ class BoardRenderer {
         this.boardElement = document.getElementById('chessBoard');
         this.premove = null;                 // 预备走子：{ from:[x,y], to:[x,y]|null }
         this.enabled = true;
-        this.cellSize = 0;
         this._cursor = { x: 0, y: 9 };       // 键盘焦点所在格
         this._cells = [];                    // 每格的 DOM 与当前显示内容，重绘时只改有变化的
-        this._resizeTimer = null;
+        this._dropped = '';                  // 刚用拖拽走的那一步（起点→终点）：棋子已经在手上，不再播放走子动画
 
         this.initializeBoard();
         this.bindEvents();
-        window.addEventListener('resize', () => {
-            clearTimeout(this._resizeTimer);
-            this._resizeTimer = setTimeout(() => {
-                // 手机地址栏收放也会触发 resize：格子尺寸没变就不重建
-                if (this.calculateBoardSize().cellSize !== this.cellSize) this.initializeBoard();
-            }, 200);
-        });
     }
 
     /** 联机时只能操作自己的颜色 */
@@ -35,66 +27,22 @@ class BoardRenderer {
         if (this.boardElement) this.boardElement.style.pointerEvents = on ? '' : 'none';
     }
 
-    /** 按屏幕计算棋盘尺寸 */
-    calculateBoardSize() {
-        const screenWidth = window.innerWidth;
-        const screenHeight = window.innerHeight;
-        const isPortrait = screenHeight > screenWidth;
-        let availableWidth = isPortrait ? screenWidth * 0.95 : screenWidth * 0.6;
-        const availableHeight = isPortrait ? screenHeight * 0.5 : screenHeight * 0.7;
-
-        // 以“棋盘所在栏”的实际宽度为上限，避免网格超出底板
-        const holder = this.boardElement && this.boardElement.closest('#boardCol');
-        if (holder && holder.clientWidth > 0) {
-            availableWidth = Math.min(availableWidth, holder.clientWidth - 40);
-        }
-        const rawCell = Math.floor(Math.min(availableWidth, availableHeight) / Config.BOARD_SIZE);
-        const cellSize = Math.max(24, Math.min(rawCell, 70));
-        return {
-            cellSize,
-            pieceSize: Math.floor(cellSize * 0.88),
-            fontSize: Math.floor(cellSize * 0.5)
-        };
-    }
-
-    /** 初始化棋盘 DOM */
+    /** 初始化棋盘 DOM。大小由样式表决定（--cell），窗口变化时不用重建 */
     initializeBoard() {
-        const sizes = this.calculateBoardSize();
-        const cellSize = sizes.cellSize;
-        this.cellSize = cellSize;
-        this.pieceSize = sizes.pieceSize;
-        this.fontSize = sizes.fontSize;
-
-        this.boardElement.innerHTML = '';
-        this._cells = [];
-        // 均匀网格：10×10 等距，棋子落在交叉点；河界只是“空白带”，不额外占宽
-        this.boardElement.style.display = 'grid';
-        this.boardElement.style.gridTemplateColumns = `repeat(${Config.BOARD_SIZE}, ${cellSize}px)`;
-        this.boardElement.style.gridTemplateRows = `repeat(${Config.BOARD_SIZE}, ${cellSize}px)`;
-        this.boardElement.style.gap = '0';
-        // 占位尺寸（样式表里的 --cell）到此为止，之后由格子撑开
-        this.boardElement.style.width = this.boardElement.style.height = 'fit-content';
+        const lines = document.createElement('div');
+        lines.className = 'board-lines';
+        lines.setAttribute('aria-hidden', 'true');
+        lines.innerHTML = this._linesSvg();
+        this.boardElement.replaceChildren(lines);
 
         for (let y = 0; y < Config.BOARD_SIZE; y++) {
             for (let x = 0; x < Config.BOARD_SIZE; x++) {
                 const cell = this.createCell(x, y);
-                cell.style.gridColumn = x + 1;
-                cell.style.gridRow = y + 1;
                 this._cells[x * Config.BOARD_SIZE + y] = { x, y, el: cell, base: cell.className, marks: '', label: '', piece: null };
                 this.boardElement.appendChild(cell);
             }
         }
-        this._buildBoardOverlay();
         this.renderPieces();
-        this._syncHistoryHeight();
-    }
-
-    /** 让移动历史面板高度不超过棋盘 */
-    _syncHistoryHeight() {
-        const mh = document.getElementById('moveHistory');
-        if (!mh || !this.boardElement) return;
-        const h = Math.round(this.boardElement.getBoundingClientRect().height);
-        if (h > 120) mh.style.maxHeight = h + 'px';
     }
 
     createCell(x, y) {
@@ -105,9 +53,7 @@ class BoardRenderer {
         cell.dataset.y = y;
         cell.setAttribute('role', 'button');
         cell.tabIndex = (x === this._cursor.x && y === this._cursor.y) ? 0 : -1;
-        cell.style.width = `${this.cellSize}px`;
-        cell.style.height = `${this.cellSize}px`;
-        if (Utils.isPlayablePosition(x, y)) cell.classList.add('playable');
+        cell.style.gridArea = `${y + 1} / ${x + 1}`;
         return cell;
     }
 
@@ -116,129 +62,46 @@ class BoardRenderer {
         return cell && cell.el;
     }
 
-    // ---- 棋盘内容区坐标（等距：每格 cellSize） ----
-    _xLeft(i) { return i * this.cellSize; }
-    _yTop(j) { return j * this.cellSize; }
-    _xCenter(i) { return this._xLeft(i) + this.cellSize / 2; }
-    _yCenter(j) { return this._yTop(j) + this.cellSize / 2; }
-    _contentSize() { return Config.BOARD_SIZE * this.cellSize; }
+    /** 棋盘上的线与字：1000×1000 坐标，每格 100，棋子落在交叉点（格子中心） */
+    _linesSvg() {
+        const at = i => i * 100 + 50;
+        const last = Config.BOARD_SIZE - 1;
+        const [near, far] = [at(0), at(last)];
 
-    /**
-     * 棋盘装饰层：线格（交叉点棋盘，棋子落在交点）、九宫斜线、坐标 0-9、河界文字。
-     * 作为跨整格的绝对定位层叠在最上（纯视觉，pointer-events:none）。
-     */
-    _buildBoardOverlay() {
-        const cell = this.cellSize;
-        const layer = document.createElement('div');
-        layer.className = 'board-overlay';
-        layer.style.gridColumn = '1 / -1';
-        layer.style.gridRow = '1 / -1';
-
-        const L = this._xCenter(0), R = this._xCenter(9);
-        const T = this._yCenter(0), B = this._yCenter(9);
-        const lw = Math.max(1, Math.round(cell * 0.03));
-        const addLine = (x, y, w, h) => {
-            const d = document.createElement('div');
-            d.className = 'board-line';
-            d.style.left = x + 'px'; d.style.top = y + 'px';
-            d.style.width = w + 'px'; d.style.height = h + 'px';
-            layer.appendChild(d);
-        };
-
-        // ① 横线：最外两条贯通；其余在竖河（col4↔col5 之间）处断开
-        const bankLeft = this._xCenter(4), bankRight = this._xCenter(5);
-        for (let j = 0; j < Config.BOARD_SIZE; j++) {
-            const y = this._yCenter(j) - lw / 2;
-            if (j === 0 || j === Config.BOARD_SIZE - 1) {
-                addLine(L, y, R - L, lw);
-            } else {
-                addLine(L, y, bankLeft - L, lw);
-                addLine(bankRight, y, R - bankRight, lw);
-            }
-        }
-        // ② 竖线：最外两条贯通；其余在横河（row4↔row5 之间）处断开
-        const bankTop = this._yCenter(4), bankBottom = this._yCenter(5);
-        for (let i = 0; i < Config.BOARD_SIZE; i++) {
-            const x = this._xCenter(i) - lw / 2;
-            if (i === 0 || i === Config.BOARD_SIZE - 1) {
-                addLine(x, T - lw / 2, lw, (B - T) + lw);
-            } else {
-                addLine(x, T - lw / 2, lw, (bankTop - T) + lw / 2);
-                addLine(x, bankBottom - lw / 2, lw, (B - bankBottom) + lw);
+        // 最外两条贯通；其余在河界（第 4、5 条之间）断开
+        let grid = '';
+        for (let i = 0; i <= last; i++) {
+            for (const [a, b] of i === 0 || i === last ? [[near, far]] : [[near, at(4)], [at(5), far]]) {
+                grid += `M${a} ${at(i)}H${b}M${at(i)} ${a}V${b}`;
             }
         }
 
-        // ③ 双线外框：在线格外侧再画一圈细线（传统象棋的外框）
-        const fg = Math.max(5, Math.round(cell * 0.14));
-        const frame = document.createElement('div');
-        frame.className = 'board-frame-line';
-        frame.style.left = (L - fg) + 'px';
-        frame.style.top = (T - fg) + 'px';
-        frame.style.width = (R - L + 2 * fg) + 'px';
-        frame.style.height = (B - T + 2 * fg) + 'px';
-        frame.style.borderRadius = Math.max(3, Math.round(cell * 0.16)) + 'px';
-        layer.appendChild(frame);
-
-        // ③ 九宫斜线（每个九宫两条对角线）
+        // 九宫斜线；兵与炮的起始点画四个小折角
+        let marks = '';
         for (let p = 0; p < 4; p++) {
-            const a = Config.PALACE_AREAS[p];
-            const x0 = this._xCenter(a.x[0]), y0 = this._yCenter(a.y[0]);
-            const x1 = this._xCenter(a.x[1]), y1 = this._yCenter(a.y[1]);
-            const dx = x1 - x0, dy = y1 - y0;
-            const len = Math.hypot(dx, dy);
-            const mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
-            const deg = Math.atan2(dy, dx) * 180 / Math.PI;
-            for (const sgn of [1, -1]) {
-                const ln = document.createElement('div');
-                ln.className = 'palace-line';
-                ln.style.left = mx + 'px'; ln.style.top = my + 'px';
-                ln.style.width = len + 'px';
-                ln.style.transform = `translate(-50%,-50%) rotate(${deg * sgn}deg)`;
-                layer.appendChild(ln);
+            const { x: [x0, x1], y: [y0, y1] } = Config.PALACE_AREAS[p];
+            marks += `M${at(x0)} ${at(y0)}L${at(x1)} ${at(y1)}M${at(x1)} ${at(y0)}L${at(x0)} ${at(y1)}`;
+            for (const { type, x, y } of Config.INITIAL_POSITIONS[p]) {
+                if (type !== 'pawn' && type !== 'cannon') continue;
+                for (const sx of [-1, 1]) for (const sy of [-1, 1]) {
+                    if (!Utils.isValidPosition(x + sx, y + sy)) continue;
+                    marks += `M${at(x) + sx * 9} ${at(y) + sy * 24}V${at(y) + sy * 9}H${at(x) + sx * 24}`;
+                }
             }
         }
 
-        // ④ 河界文字：河界是“同底色空白带”，只用文字 + 断线标示（横竖一致，贴近真象棋）
-        if (cell >= 30) {
-            const rfs = Math.max(12, Math.round(cell * 0.46));
-            const midHb = (this._yCenter(4) + this._yCenter(5)) / 2;   // 横河中线
-            const midVb = (this._xCenter(4) + this._xCenter(5)) / 2;   // 竖河中线
-            const addRiverText = (x, y, txt, vertical) => {
-                const d = document.createElement('div');
-                d.className = 'river-text' + (vertical ? ' river-text--v' : '');
-                d.textContent = txt;
-                d.style.fontSize = rfs + 'px';
-                d.style.left = x + 'px'; d.style.top = y + 'px';
-                layer.appendChild(d);
-            };
-            addRiverText(this._xCenter(2), midHb, '楚河', false);
-            addRiverText(this._xCenter(7), midHb, '汉界', false);
-            addRiverText(midVb, this._yCenter(2), '楚河', true);
-            addRiverText(midVb, this._yCenter(7), '汉界', true);
+        const river = [['楚河', 190, 310], ['汉界', 690, 810]].map(([text, a, b]) =>
+            `<text class="river" font-size="54" x="${a} ${b}" y="500">${text}</text>`
+            + `<text class="river" font-size="54" x="500 500" y="${a} ${b}">${text}</text>`).join('');
+        let axis = '';
+        for (let i = 0; i <= last; i++) {
+            for (const edge of [-11, 1011]) {
+                axis += `<text class="axis" font-size="25" x="${at(i)}" y="${edge}">${i}</text>`
+                    + `<text class="axis" font-size="25" x="${edge}" y="${at(i)}">${i}</text>`;
+            }
         }
-
-        // ⑤ 坐标标注：贴在棋盘外沿（内边距里）。上下列=第1位(列 x)，左右行=第2位(行 y)。
-        const fs = Math.max(9, Math.round(cell * 0.28));
-        const off = Math.max(7, Math.round(cell * 0.16));
-        const size = this._contentSize();
-        const addLabel = (kind, left, top, txt) => {
-            const d = document.createElement('div');
-            d.className = 'axis-label axis-label--' + kind;
-            d.textContent = txt;
-            d.style.fontSize = fs + 'px';
-            d.style.left = left + 'px';
-            d.style.top = top + 'px';
-            layer.appendChild(d);
-        };
-        for (let i = 0; i < Config.BOARD_SIZE; i++) {
-            const cx = this._xCenter(i), cy = this._yCenter(i);
-            addLabel('col', cx, -off, String(i));
-            addLabel('col', cx, size + off, String(i));
-            addLabel('row', -off, cy, String(i));
-            addLabel('row', size + off, cy, String(i));
-        }
-
-        this.boardElement.appendChild(layer);
+        return `<svg viewBox="0 0 1000 1000"><path class="grid" d="${grid}"/><path d="${marks}"/>`
+            + `<path class="edge" d="M36 36H964V964H36z"/>${river}${axis}</svg>`;
     }
 
     // ================= 渲染 =================
@@ -246,12 +109,7 @@ class BoardRenderer {
      * 让画面与当前局面一致（棋子与全部标记）。传 move（{fromX,fromY,toX,toY}）时附带走子动画。
      */
     renderPieces(move) {
-        let ghost = null, capGhost = null;
-        if (move && this._animEnabled()) {
-            ghost = this._captureMoveGhost(move);
-            capGhost = this._captureCapturedGhost(move);
-        }
-
+        const animate = !!move && this._animEnabled();
         const gs = this.gameState;
         const playing = gs.gamePhase === 'playing';
         const mine = this.engine.online ? this.engine.session.myColors : null;
@@ -262,7 +120,10 @@ class BoardRenderer {
                 continue;
             }
             if (!cell.piece || cell.player !== piece.player || cell.type !== piece.type) {
-                if (cell.piece) cell.piece.remove();
+                if (cell.piece) {   // 走子落点上原有的棋子就是被吃的那个
+                    if (animate) this._leave(cell.piece, 90);
+                    else cell.piece.remove();
+                }
                 cell.piece = this._createPiece(piece);
                 cell.player = piece.player;
                 cell.type = piece.type;
@@ -275,21 +136,17 @@ class BoardRenderer {
             cell.piece.classList.toggle('my-turn', own && current);
         }
         this.refreshMarks();
-
-        if (ghost) this._runMoveGhost(ghost, move);
-        if (capGhost) this._runCaptureGhost(capGhost);
-        if (move) this._bounceLandedPiece(move);
+        if (!move) return;
+        const dropped = this._dropped === `${move.fromX}${move.fromY}${move.toX}${move.toY}`;
+        this._dropped = '';
+        if (animate && !dropped) this._fly(move);
     }
 
     _createPiece(piece) {
         const el = document.createElement('div');
-        el.className = 'chess-piece';
+        el.className = 'disc chess-piece';
         el.dataset.player = piece.player;
         el.dataset.type = piece.type;
-        el.style.width = `${this.pieceSize}px`;
-        el.style.height = `${this.pieceSize}px`;
-        el.style.fontSize = `${this.fontSize}px`;
-        el.style.lineHeight = `${this.pieceSize}px`;
         el.textContent = piece.getName();
         return el;
     }
@@ -326,7 +183,6 @@ class BoardRenderer {
                     mark(x, y, 'possible-move');
                     const el = this._cell(x, y);
                     el.dataset.hint = glyph;
-                    el.dataset.hp = String(sel.piece.player);
                 }
             }
         }
@@ -353,138 +209,39 @@ class BoardRenderer {
         });
     }
 
-    /** 落子弹跳：走子到位后棋子轻微“压一下”（等飞行动画基本结束再触发） */
-    _bounceLandedPiece(move) {
-        try {
-            if (!this._animEnabled()) return;
-            setTimeout(() => {
-                try {
-                    const cell = this._cell(move.toX, move.toY);
-                    const el = cell && cell.querySelector('.chess-piece');
-                    if (!el) return;
-                    el.classList.remove('land'); void el.offsetWidth; el.classList.add('land');
-                    setTimeout(() => { try { el.classList.remove('land'); } catch (e) {} }, 320);
-                } catch (e) { /* ignore */ }
-            }, 180);
-        } catch (e) { /* 动画失败不影响对局 */ }
-    }
-
+    // ================= 动画（纯视觉，局面与 DOM 已经是走完之后的样子） =================
     _animEnabled() {
-        try {
-            if (typeof window !== 'undefined' && window.matchMedia
-                && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return false;
-        } catch (e) { /* ignore */ }
-        return true;
+        return !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     }
 
-    /** 在重绘前抓取起点棋子的“影子”（DOM 仍是走子前状态）；位置也在此量好，免得重绘后再触发一次布局 */
-    _captureMoveGhost(move) {
-        try {
-            const cell = this._cell(move.fromX, move.fromY);
-            const el = cell && cell.querySelector('.chess-piece');
-            if (!el) return null;
-            const to = this._cell(move.toX, move.toY).getBoundingClientRect();
-            return { node: el.cloneNode(true), rect: el.getBoundingClientRect(), to };
-        } catch (e) { return null; }
+    /** 走子：棋子从起点滑到落点，途中略微抬起 */
+    _fly({ fromX, fromY, toX, toY }) {
+        const cell = this._cells[toX * Config.BOARD_SIZE + toY];
+        if (!cell.piece) return;   // 走完这一步自己也离场了
+        const from = `translate(calc(var(--cell) * ${fromX - toX}), calc(var(--cell) * ${fromY - toY}))`;
+        const near = `translate(calc(var(--cell) * ${(fromX - toX) * .12}), calc(var(--cell) * ${(fromY - toY) * .12}))`;
+        cell.piece.animate([
+            { transform: `${from} scale(1.04)`, zIndex: 20 },
+            { transform: `${near} scale(1.1)`, zIndex: 20, offset: .65 },
+            { transform: 'translate(0, 0) scale(1)', zIndex: 20 }
+        ], { duration: 260, easing: 'cubic-bezier(.35,.6,.35,1)' });
     }
 
-    /** 把影子从起点平移到终点；完成后移除并恢复终点棋子 */
-    _runMoveGhost(ghost, move) {
-        try {
-            const toCell = this._cell(move.toX, move.toY);
-            if (!toCell) return;
-            const real = toCell.querySelector('.chess-piece');
-            const tr = ghost.to;
-            // 取消上一段未完成的动画
-            if (this._ghost) { try { this._ghost.remove(); } catch (e) {} }
-            if (this._ghostReal) { try { this._ghostReal.style.opacity = ''; } catch (e) {} }
-
-            const g = ghost.node;
-            g.style.position = 'fixed';
-            g.style.left = ghost.rect.left + 'px';
-            g.style.top = ghost.rect.top + 'px';
-            g.style.width = ghost.rect.width + 'px';
-            g.style.height = ghost.rect.height + 'px';
-            g.style.margin = '0';
-            g.style.pointerEvents = 'none';
-            g.style.zIndex = '60';
-            g.style.transition = 'transform .18s ease-out';
-            document.body.appendChild(g);
-            if (real) real.style.opacity = '0';
-            this._ghost = g; this._ghostReal = real || null;
-
-            const dx = (tr.left + (tr.width - ghost.rect.width) / 2) - ghost.rect.left;
-            const dy = (tr.top + (tr.height - ghost.rect.height) / 2) - ghost.rect.top;
-            requestAnimationFrame(() => { try { g.style.transform = `translate(${dx}px,${dy}px)`; } catch (e) {} });
-            setTimeout(() => {
-                try { g.remove(); } catch (e) {}
-                try { if (real) real.style.opacity = ''; } catch (e) {}
-                if (this._ghost === g) { this._ghost = null; this._ghostReal = null; }
-            }, 200);
-        } catch (e) { /* 动画失败不影响对局 */ }
+    /** 离场：不再算作棋子，停留 hold 毫秒后缩小淡出 */
+    _leave(el, hold) {
+        el.className = 'disc disc--leaving';
+        el.animate([{ opacity: 1, transform: 'scale(1)' }, { opacity: 0, transform: 'scale(.5)' }],
+            { duration: 280, delay: hold, easing: 'ease-in', fill: 'both' }).onfinish = () => el.remove();
     }
 
-    /** 重绘前抓取“被吃子”的影子（DOM 仍是走子前，to 格上若还有子即为被吃子） */
-    _captureCapturedGhost(move) {
-        try {
-            const cell = this._cell(move.toX, move.toY);
-            const el = cell && cell.querySelector('.chess-piece');
-            if (!el) return null;
-            return { node: el.cloneNode(true), rect: el.getBoundingClientRect() };
-        } catch (e) { return null; }
-    }
-
-    /** 被吃子：原地淡出并缩小旋转，最后移除 */
-    _runCaptureGhost(ghost) {
-        try {
-            const g = ghost.node;
-            g.style.position = 'fixed';
-            g.style.left = ghost.rect.left + 'px';
-            g.style.top = ghost.rect.top + 'px';
-            g.style.width = ghost.rect.width + 'px';
-            g.style.height = ghost.rect.height + 'px';
-            g.style.margin = '0';
-            g.style.pointerEvents = 'none';
-            g.style.zIndex = '54';
-            g.style.transition = 'opacity .3s ease, transform .3s ease';
-            document.body.appendChild(g);
-            requestAnimationFrame(() => { try { g.style.opacity = '0'; g.style.transform = 'scale(.4) rotate(22deg)'; } catch (e) {} });
-            setTimeout(() => { try { g.remove(); } catch (e) {} }, 360);
-        } catch (e) { /* 动画失败不影响对局 */ }
-    }
-
-    /**
-     * 淘汰特效：把指定颜色的棋子克隆成“影子”，短暂停留后淡出缩小。
-     * 必须在 renderPieces() 之前调用（此时 DOM 上还留着这些棋子）。纯视觉，失败不影响对局。
-     */
-    fadeOutPieces(colors, holdMs = 450, fadeMs = 380) {
-        if (!colors || !colors.length || !this._animEnabled()) return;
-        try {
-            const set = new Set(colors);
-            const clones = [];
-            const pieces = this.boardElement.querySelectorAll('.chess-piece');
-            pieces.forEach(el => {
-                if (!set.has(parseInt(el.dataset.player, 10))) return;
-                const rect = el.getBoundingClientRect();
-                const g = el.cloneNode(true);
-                g.style.position = 'fixed';
-                g.style.left = rect.left + 'px';
-                g.style.top = rect.top + 'px';
-                g.style.width = rect.width + 'px';
-                g.style.height = rect.height + 'px';
-                g.style.margin = '0';
-                g.style.pointerEvents = 'none';
-                g.style.zIndex = '55';
-                g.style.transition = `opacity ${fadeMs}ms ease, transform ${fadeMs}ms ease`;
-                document.body.appendChild(g);
-                clones.push(g);
-            });
-            if (!clones.length) return;
-            setTimeout(() => {
-                clones.forEach(g => { try { g.style.opacity = '0'; g.style.transform = 'scale(.35)'; } catch (e) {} });
-                setTimeout(() => clones.forEach(g => { try { g.remove(); } catch (e) {} }), fadeMs + 80);
-            }, holdMs);
-        } catch (e) { /* 特效失败不影响对局 */ }
+    /** 出局方的棋子停留一下再一起淡出。在 renderPieces() 之前调用 */
+    fadeOutPieces(colors) {
+        if (!this._animEnabled()) return;
+        for (const cell of this._cells) {
+            if (!cell.piece || !colors.includes(cell.player)) continue;
+            this._leave(cell.piece, 450);
+            cell.piece = null;
+        }
     }
 
     // ================= 输入 =================
@@ -546,34 +303,21 @@ class BoardRenderer {
         this._dragFrom = { x, y };
         this._dragStartPt = { x: e.clientX, y: e.clientY };
         this._dragging = false;
-        this._dragEl = null; this._dragReal = null;
+        this._dragEl = null;
     }
 
-    /** 移动超过 6px 才真正进入拖拽（选中 + 跟随光标的影子） */
+    /** 移动超过 6px 才真正进入拖拽：选中，棋子跟着光标走 */
     _onDragMove(e) {
         if (!this._dragFrom) return;
+        const dx = e.clientX - this._dragStartPt.x, dy = e.clientY - this._dragStartPt.y;
         if (!this._dragging) {
-            if (Math.hypot(e.clientX - this._dragStartPt.x, e.clientY - this._dragStartPt.y) < 6) return;
+            if (Math.hypot(dx, dy) < 6) return;
             this._dragging = true;
             this.handlePieceSelection(this._dragFrom.x, this._dragFrom.y);
-            const el = this._cell(this._dragFrom.x, this._dragFrom.y)?.querySelector('.chess-piece');
-            if (el && this._animEnabled()) {
-                const rect = el.getBoundingClientRect();
-                const g = el.cloneNode(true);
-                g.classList.add('drag-ghost');
-                g.style.position = 'fixed';
-                g.style.left = rect.left + 'px'; g.style.top = rect.top + 'px';
-                g.style.width = rect.width + 'px'; g.style.height = rect.height + 'px';
-                g.style.margin = '0'; g.style.pointerEvents = 'none';
-                document.body.appendChild(g);
-                this._dragEl = g; this._dragW = rect.width; this._dragH = rect.height;
-                el.style.opacity = '0.35'; this._dragReal = el;
-            }
+            this._dragEl = this._cell(this._dragFrom.x, this._dragFrom.y).querySelector('.chess-piece');
+            if (this._dragEl) this._dragEl.classList.add('dragging');
         }
-        if (this._dragEl) {
-            this._dragEl.style.left = (e.clientX - this._dragW / 2) + 'px';
-            this._dragEl.style.top = (e.clientY - this._dragH / 2) + 'px';
-        }
+        if (this._dragEl) this._dragEl.style.transform = `translate(${dx}px, ${dy}px) scale(1.12)`;
     }
 
     _onDragEnd(e) {
@@ -581,14 +325,19 @@ class BoardRenderer {
         const wasDragging = this._dragging;
         const from = this._dragFrom;
         this._dragFrom = null; this._dragging = false;
-        if (this._dragEl) { this._dragEl.remove(); this._dragEl = null; }
-        if (this._dragReal) { this._dragReal.style.opacity = ''; this._dragReal = null; }
         if (!wasDragging) return;   // 未进入拖拽：交给 click 处理
         this._suppressClick = true;   // 紧随 mouseup 合成的 click 不能再当一次点击
+        // 拖着的棋子不接收指针事件，所以这里取到的是它下面的格子
         const cell = document.elementFromPoint(e.clientX, e.clientY)?.closest('.chess-cell');
+        if (this._dragEl) {
+            this._dragEl.classList.remove('dragging');
+            this._dragEl.style.transform = '';
+            this._dragEl = null;
+        }
         if (!cell || !this.gameState.selectedPiece) { this.clearSelection(); return; }
         const tx = +cell.dataset.x, ty = +cell.dataset.y;
         if (tx === from.x && ty === from.y) { this.clearSelection(); return; }
+        this._dropped = `${from.x}${from.y}${tx}${ty}`;
         this.handleMove(tx, ty);
     }
 
@@ -663,11 +412,8 @@ class BoardRenderer {
     shakeSelected() {
         const sel = this.gameState.selectedPiece;
         const el = sel && this._cell(sel.x, sel.y)?.querySelector('.chess-piece');
-        if (!el) return;
-        el.classList.remove('shake');
-        void el.offsetWidth;
-        el.classList.add('shake');
-        setTimeout(() => el.classList.remove('shake'), 420);
+        if (!el || !this._animEnabled()) return;
+        el.animate([0, -14, 14, -8, 8, 0].map(x => ({ transform: `translateX(${x}%) scale(1.1)` })), { duration: 320 });
     }
 
     clearSelection() {
