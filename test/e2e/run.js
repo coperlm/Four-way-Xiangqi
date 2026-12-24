@@ -528,9 +528,11 @@ class CDP {
       const botsShown = () => p.eval('document.getElementById("localBots").getClientRects().length > 0');
       const setMode = v => p.eval(`(() => { const s = document.getElementById("modeSelect"); s.value = ${J(v)}; s.dispatchEvent(new Event("change", { bubbles: true })); })()`);
       await setMode('ffa');
-      const inFfa = await botsShown();
-      await setMode('team');
-      t('[人机] 混战时收起电脑选项', !inFfa && await botsShown());
+      t('[人机] 混战也能选电脑', await botsShown());
+      await p.click('#startLocalBtn');
+      await p.wait(`${moves} === 0`);
+      await p.move(0, 6, 0, 5);
+      t('[人机] 混战里三家电脑自动走完', await p.wait(`${moves} === 4 && ${myTurn}`) && (await p.eval('window.gameEngine.gameState.rules.mode')) === 'ffa', await p.eval(moves));
       t('[人机] 无页面报错', p.errors.length === 0, p.errors.slice(0, 3).join(' | '));
       await p.close();
 
@@ -553,7 +555,19 @@ class CDP {
       const color = await guest.eval('window.onlineSession.myColors[0]');
       await host.eval(`(() => { const ge = window.gameEngine, gs = ge.gameState; const q = gs.board.flat().filter(q => q && q.player === 0)
         .find(q => ge.ruleValidator.getValidMoves(q.x, q.y).some(m => !gs.getPiece(m.x, m.y))); const m = ge.ruleValidator.getValidMoves(q.x, q.y).find(m => !gs.getPiece(m.x, m.y)); ge.requestMove(q.x, q.y, m.x, m.y); })()`);
+      t('[补位] 朋友坐到房主的队友位置', color === 1, color);
       t('[补位] 走到接替者时等他，不再由电脑走', await guest.wait(myTurn) && (await sleep(1200), await guest.eval('window.gameEngine.gameState.currentPlayer')) === color && await converge([host, guest]));
+
+      // 房主点「离开房间」：对方马上接任，房主的颜色由电脑代下
+      await host.click('#setupOpenBtn');
+      await host.click('#leaveRoomBtn');
+      t('[离开] 对方马上接任房主', await guest.wait('window.onlineSession.isHost && !window.onlineSession._tentative', 3000));
+      t('[离开] 玩家卡标出电脑代下', await guest.wait('document.getElementById("seat0").textContent.includes("电脑代下")'), await guest.eval('document.getElementById("seat0").textContent'));
+      await guest.eval('document.querySelectorAll(".modal-overlay").forEach(m => m.classList.add("hidden"))');
+      const at = await guest.eval(moves);
+      await guest.eval(`(() => { const ge = window.gameEngine, gs = ge.gameState; const q = gs.board.flat().filter(q => q && q.player === gs.currentPlayer)
+        .find(q => ge.ruleValidator.getValidMoves(q.x, q.y).some(m => !gs.getPiece(m.x, m.y))); const m = ge.ruleValidator.getValidMoves(q.x, q.y).find(m => !gs.getPiece(m.x, m.y)); ge.requestMove(q.x, q.y, m.x, m.y); })()`);
+      t('[离开] 剩下一个人也能接着下', await guest.wait(`${moves} === ${at + 4} && ${myTurn} || window.gameEngine.gameState.gamePhase === "finished"`), await guest.eval(moves));
       for (const q of [host, guest]) { t('[补位] 无页面报错', q.errors.length === 0, q.errors.slice(0, 3).join(' | ')); await q.close(); }
     }
 

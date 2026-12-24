@@ -124,7 +124,7 @@ class OnlineView {
             const dots = make('span', 'roster__dots');
             dots.append(...(seatColors.length ? seatColors.map(c => make('i', `p${c}`)) : [make('i', 'none')]));
             const colors = seatColors.map(c => Config.PLAYER_COLORS[c].name).join('、');
-            const role = [seat.bot && Bot.label(Bot.level(seat.bot)), colors || (s.started && !seat.bot ? '观战' : ''),
+            const role = [seat.away ? '电脑代下' : seat.bot && Bot.label(Bot.level(seat.bot)), colors || (s.started && !seat.bot ? '观战' : ''),
                 seat.key === s.hostKey && '房主', seat.key === s.key && '你', !seat.online && '离线'];
             row.append(dots, make('span', 'roster__name', seat.name || `玩家${i + 1}`), make('span', 'roster__role', role.filter(Boolean).join(' · ')));
             if (manage && seat.key !== s.key) {

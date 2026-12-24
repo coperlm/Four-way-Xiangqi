@@ -149,7 +149,8 @@ function makeTransport() {
         onPeerJoin: null,
         onPeerLeave: null,
         getPeers() { const o = {}; if (present(entry)) for (const m of others(entry)) o[m.id] = true; return o; },
-        leave: async () => { api.__drop(id); }
+        // 真实的库先把已发的消息送完才断开
+        leave: async () => { setTimeout(() => api.__drop(id), 0); }
       };
       byId.set(id, entry);
       members.push(entry);

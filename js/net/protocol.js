@@ -7,10 +7,10 @@
 //   draw    房主→全体      求和：发起 / 作废
 //   notice  房主→全体/单人  提示文字
 //   kick    房主→单人
-//   yield   房主→全体      让位给另一个房主
+//   yield   房主→全体      让位给另一个房主，或离开前指定谁接任
 //   auth    任意→任意      连上时各自证明身份（公钥 + 签名）
 //   hello   玩家→房主      昵称（入座请求）
-//   intent  玩家→房主      走子 / 悔棋 / 认输 / 求和 / 重同步请求
+//   intent  玩家→房主      走子 / 悔棋 / 认输 / 求和 / 重同步请求 / 离开
 //   chat    任意→全体
 //
 // 身份：每个浏览器一对 schnorr 密钥，私钥从不上网。签名绑定房间号与收发双方的连接 ID，转发无效。
@@ -44,7 +44,8 @@ const Protocol = (() => {
     };
     const seat = s => obj(s) && hex(s.key, 24) && str(s.name, 64) && colors(s.colors)
         && typeof s.online === 'boolean' && (s.peerId === null || str(s.peerId, 64))
-        && (s.bot === undefined || str(s.bot, 16));   // 电脑的棋力；真人没有这一项
+        && (s.bot === undefined || str(s.bot, 16))    // 电脑的棋力；真人没有这一项
+        && (s.away === undefined || s.away === true); // 真人不在，电脑代下
     const MAX_BANNED = 64;
 
     const valid = {
@@ -60,14 +61,16 @@ const Protocol = (() => {
         draw: d => obj(d) && uint(d.id) && (d.type === 'void' || (d.type === 'offer' && str(d.name, 64) && hex(d.by, 24))),
         notice: d => obj(d) && str(d.text, MAX_NOTICE),
         kick: d => obj(d),
-        yield: d => obj(d) && str(d.to, 64) && hex(d.key, 24),
+        yield: d => obj(d) && str(d.to, 64) && hex(d.key, 24)
+            && (d.leaving === undefined || d.leaving === true),   // 房主离开前指定接任者
         auth: d => obj(d) && hex(d.pub, 64) && hex(d.sig, 128),
-        hello: d => obj(d) && str(d.name, 64) && (d.bots === undefined || d.bots === true),   // bots：这个页面支持电脑（2.6 起）
+        // bots：这个页面支持电脑（2.6 起）；heir：能直接接过房主（2.7 起）
+        hello: d => obj(d) && str(d.name, 64) && [d.bots, d.heir].every(v => v === undefined || v === true),
         intent: d => {
             if (!obj(d)) return false;
             switch (d.kind) {
                 case 'move': return coord(d.from) && coord(d.to);
-                case 'undo': case 'resign': case 'draw-offer': case 'resync': return true;
+                case 'undo': case 'resign': case 'draw-offer': case 'resync': case 'leave': return true;
                 case 'draw-answer': return uint(d.id) && typeof d.accept === 'boolean';
                 default: return false;
             }

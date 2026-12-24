@@ -113,7 +113,7 @@ class GameState {
         return events.length ? this.settle(events) : null;
     }
 
-    /** 跳过当前方回合（联机离线超时）：只推进回合，不动棋盘 */
+    /** 跳过当前方回合（2.6 及以前的房主对离线玩家的处理）：只推进回合，不动棋盘 */
     skipTurn() {
         if (this.gamePhase !== 'playing') return null;
         this.selectedPiece = null;
