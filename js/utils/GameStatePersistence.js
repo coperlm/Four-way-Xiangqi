@@ -5,12 +5,13 @@ class GameStatePersistence {
         this.storageKey = 'chess_game_state';
     }
 
-    saveGameState(gameState, startedAt, bots) {
+    /** @param {number} played 本局已经下了多少毫秒 */
+    saveGameState(gameState, played, bots) {
         try {
             localStorage.setItem(this.storageKey, JSON.stringify({
                 v: 4,
                 timestamp: Date.now(),
-                startedAt: startedAt || null,
+                played,
                 bots,
                 game: gameState.serialize()
             }));
@@ -73,12 +74,24 @@ class GameStatePersistence {
 
     restoreGameState(gameEngine, savedData) {
         try {
-            gameEngine.loadState(savedData.game, savedData.startedAt, 0, savedData.bots);
+            // 2.8 及以前存的是开始时刻：离开的这段时间不算
+            const { timestamp, startedAt, played = startedAt ? timestamp - startedAt : 0 } = savedData;
+            gameEngine.loadState(savedData.game, Date.now() - played, 0, savedData.bots);
             return true;
         } catch (error) {
             console.error('Failed to restore game state:', error);
             return false;
         }
+    }
+
+    /** 刚下完的一局（回放文本）：刷新或关掉页面后还能在「记录」里看 */
+    saveLast(text) {
+        try { localStorage.setItem(this.storageKey + '_last', text); }
+        catch (error) { console.error('Failed to save last game:', error); }
+    }
+
+    loadLast() {
+        try { return localStorage.getItem(this.storageKey + '_last'); } catch (error) { return null; }
     }
 
     clearSavedState() {

@@ -55,7 +55,8 @@ const Protocol = (() => {
             && Array.isArray(d.banned) && d.banned.length <= MAX_BANNED
             && d.banned.every(k => hex(k, 24)),
         state: d => obj(d) && uint(d.term) && uint(d.seq) && str(d.gameId, 32) && obj(d.game)
-            && (d.startedAt === null || uint(d.startedAt)) && uint(d.elapsed),
+            && (d.startedAt === null || uint(d.startedAt)) && uint(d.elapsed)
+            && (d.played === undefined || uint(d.played)),   // 本局已下的毫秒数（3.0 起）：各端时钟不一定准，不能直接用房主的开始时刻
         update: d => obj(d) && uint(d.term) && uint(d.seq) && str(d.gameId, 32) && action(d.action)
             && color(d.cp) && uint(d.turn) && uint(d.elapsed),
         draw: d => obj(d) && uint(d.id) && (d.type === 'void' || (d.type === 'offer' && str(d.name, 64) && hex(d.by, 24))),

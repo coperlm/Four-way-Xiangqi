@@ -120,7 +120,7 @@ class BoardRenderer {
                 if (cell.piece) { cell.piece.remove(); cell.piece = null; }
                 continue;
             }
-            if (!cell.piece || cell.player !== piece.player || cell.type !== piece.type) {
+            if (!cell.piece || cell.player !== piece.player || cell.type !== piece.type || cell.facing !== piece.facing) {
                 if (cell.piece) {   // 走子落点上原有的棋子就是被吃的那个
                     if (animate) this._leave(cell.piece, 90);
                     else cell.piece.remove();
@@ -128,6 +128,7 @@ class BoardRenderer {
                 cell.piece = this._createPiece(piece);
                 cell.player = piece.player;
                 cell.type = piece.type;
+                cell.facing = piece.facing;
                 cell.el.appendChild(cell.piece);
             }
             // 本地：高亮当前回合方；联机：高亮自己的棋子，轮到自己时再加 my-turn
@@ -148,6 +149,7 @@ class BoardRenderer {
         el.className = 'disc chess-piece';
         el.dataset.player = piece.player;
         el.dataset.type = piece.type;
+        if (piece.facing) el.dataset.facing = piece.facing;   // 摆棋时显示兵的朝向
         el.textContent = piece.getName();
         return el;
     }
@@ -165,6 +167,12 @@ class BoardRenderer {
         if (last) {
             mark(last.from.x, last.from.y, 'last-move-from');
             mark(last.to.x, last.to.y, 'last-move-to');
+            // 这一轮里别家刚走的几步也淡淡标出来：对电脑时三家会连着走
+            const others = Math.max(1, [0, 1, 2, 3].filter(c => gs.hasKing(c)).length - 1);
+            for (const { player, to } of gs.moveHistory.slice(-others, -1)) {
+                const piece = gs.getPiece(to.x, to.y);
+                if (piece && piece.player === player) mark(to.x, to.y, 'recent-move');
+            }
         }
 
         if (gs === this.engine.gameState && gs.gamePhase === 'playing') {
@@ -201,6 +209,7 @@ class BoardRenderer {
             }
             const piece = gs.getPiece(cell.x, cell.y);
             const label = `${cell.x}列${cell.y}行 ${piece ? Config.PLAYER_COLORS[piece.player].name + piece.getName() : '空'}`
+                + (this._editor && piece && piece.facing ? `，${Config.FACING_NAMES[piece.facing]}` : '')
                 + (/possible-move|enemy-piece/.test(own) ? '，可走' : '');
             if (cell.label !== label) {
                 cell.label = label;
@@ -277,8 +286,12 @@ class BoardRenderer {
         if (cell) cell.tabIndex = 0;
     }
 
+    /** 把键盘焦点放到棋盘上 */
+    focus() { this._cell(this._cursor.x, this._cursor.y).focus({ preventScroll: true }); }
+
     /** 方向键移动焦点，回车/空格等同点击 */
     _onKey(e) {
+        if (this.engine.overlay && !this._editor) return;   // 看回放时方向键用来翻页
         const step = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
         const { x, y } = this._cursor;
         if (step) {
@@ -300,7 +313,7 @@ class BoardRenderer {
         if (!cell) return;
         const x = +cell.dataset.x, y = +cell.dataset.y;
         const piece = this.gameState.getPiece(x, y);
-        if (!piece || piece.player !== this.gameState.currentPlayer || !this.isMyTurn()) return;
+        if (!piece || !this._editor && (piece.player !== this.gameState.currentPlayer || !this.isMyTurn())) return;
         this._dragFrom = { x, y };
         this._dragStartPt = { x: e.clientX, y: e.clientY };
         this._dragging = false;
@@ -314,7 +327,8 @@ class BoardRenderer {
         if (!this._dragging) {
             if (Math.hypot(dx, dy) < 6) return;
             this._dragging = true;
-            this.handlePieceSelection(this._dragFrom.x, this._dragFrom.y);
+            if (this._editor) this._editor.pick(this._dragFrom.x, this._dragFrom.y);
+            else this.handlePieceSelection(this._dragFrom.x, this._dragFrom.y);
             this._dragEl = this._cell(this._dragFrom.x, this._dragFrom.y).querySelector('.chess-piece');
             if (this._dragEl) this._dragEl.classList.add('dragging');
         }
@@ -335,6 +349,11 @@ class BoardRenderer {
             this._dragEl.style.transform = '';
             this._dragEl = null;
         }
+        if (this._editor) {   // 拖出棋盘就是拿掉
+            if (cell) this._editor.place(+cell.dataset.x, +cell.dataset.y);
+            else this._editor.remove();
+            return;
+        }
         if (!cell || !this.gameState.selectedPiece) { this.clearSelection(); return; }
         const tx = +cell.dataset.x, ty = +cell.dataset.y;
         if (tx === from.x && ty === from.y) { this.clearSelection(); return; }
@@ -342,8 +361,12 @@ class BoardRenderer {
         this.handleMove(tx, ty);
     }
 
+    /** 正在摆棋时的编辑器 */
+    get _editor() { return this.engine.editor && this.engine.editor.active ? this.engine.editor : null; }
+
     /** 点击/回车某格 */
     activateCell(x, y) {
+        if (this._editor) { this._editor.tap(x, y); return; }
         if (!this.enabled || this.gameState !== this.engine.gameState || this.gameState.gamePhase !== 'playing') return;
         if (!this.isMyTurn()) {
             if (this._premoveEnabled()) { this._handlePremoveClick(x, y); return; }
@@ -372,7 +395,9 @@ class BoardRenderer {
                 return;
             }
         }
-        if (this.gameState.selectPiece(x, y)) this.refreshMarks();
+        if (!this.gameState.selectPiece(x, y)) return;
+        this.refreshMarks();
+        if (!this.gameState.possibleMoves.length) Utils.showMessage(`${piece.getName()}现在没有能走的位置`, 'info');
     }
 
     handleMove(x, y) {
@@ -394,7 +419,8 @@ class BoardRenderer {
         }
         // 本变体不强制应对将军：走完本方会被将军时页内二次确认
         const mover = this.gameState.getPiece(fx, fy);
-        if (this.ruleValidator.wouldBeInCheckAfterMove(fx, fy, x, y, mover.player)) {
+        const own = this.engine.online ? this.engine.session.myColors : [mover.player];   // 两人局一人执两色
+        if (own.some(color => this.ruleValidator.wouldBeInCheckAfterMove(fx, fy, x, y, color))) {
             const turn = this.gameState.turn, match = this.engine.matchKey;
             Utils.confirmModal('走这步后你的将/帅会被将军（可能被吃），确定继续吗？').then(ok => {
                 if (ok && this.gameState.turn === turn && this.engine.matchKey === match) this._proceedMove(fx, fy, x, y);
@@ -459,6 +485,12 @@ class BoardRenderer {
     tryExecutePremove() {
         if (!this.premove) return;
         if (!this._premoveEnabled() || this.gameState.gamePhase !== 'playing') { this.cancelPremove(); return; }
+        const chosen = this.gameState.getPiece(...this.premove.from);
+        if (!chosen || !this.engine.session.myColors.includes(chosen.player)) {   // 棋子被吃，或自己已出局
+            this.cancelPremove();
+            Utils.showMessage('预备走子已失效', 'warning');
+            return;
+        }
         if (!this.isMyTurn()) return;
         const { from: [fx, fy], to } = this.premove;
         this.cancelPremove();

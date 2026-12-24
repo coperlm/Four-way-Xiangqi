@@ -202,6 +202,17 @@ class CDP {
       t('[设置] 显示当前版本', await p.wait('document.getElementById("settingsVersion").textContent === "v" + ' + J(require('../../package.json').version)));
       const jump = await boardJump(p);
       t('[加载] 桌面：棋盘出现时页面不跳动', jump < 1, jump);
+      // 深色模式：没选过时跟随系统，选过之后以选的为准
+      const system = value => cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value }] }, p.sid);
+      const theme = 'document.documentElement.getAttribute("data-theme")';
+      await system('dark');
+      t('[主题] 系统切到深色时跟着变', await p.wait(`${theme} === "dark" && document.getElementById("settingDark").checked`));
+      await p.reload();
+      t('[主题] 刷新后仍跟随系统', (await p.eval(theme)) === 'dark');
+      await p.eval('document.getElementById("settingDark").click()');
+      await p.reload();
+      t('[主题] 自己选了浅色就不再跟随', (await p.eval(theme)) !== 'dark' && !(await p.eval('document.getElementById("settingDark").checked')));
+      await system('light');
       await startLocal(p);
       await p.move(0, 6, 0, 5);
       t('[本地] 真实点击走子', (await p.eval('window.gameEngine.gameState.moveHistory.length')) === 1);
@@ -354,6 +365,79 @@ class CDP {
       await p.close();
     }
 
+    // ================= 自己摆棋：点选、拖动、开局对电脑、刷新续局、从回放接着下 =================
+    for (const [name, viewport] of [['电脑', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false }], ['手机', { width: 360, height: 640, deviceScaleFactor: 1, mobile: true }]]) {
+      const p = await newPage(null, BASE, { viewport });
+      const place = async (color, kind, x, y) => { await p.click(`#editorColors [data-player="${color}"]`); await p.click(`#editorBox [data-kind="${kind}"]`); await p.click(`#cell-${x}-${y}`); };
+      const count = 'window.gameInterface.editor.state.pieceList().length';
+      await p.click('#modeLocalBtn');
+      await p.click('#editStartBtn');
+      t(`[摆棋/${name}] 进来后焦点在棋盘上`, await p.wait('document.activeElement.classList.contains("chess-cell")'));
+      t(`[摆棋/${name}] 从标准开局开始改`, await p.wait(`${count} === 40 && !document.getElementById("editorBar").classList.contains("hidden")`));
+      await p.click('#editorClearBtn');
+      t(`[摆棋/${name}] 没摆好时不能完成`, await p.eval('document.getElementById("editorDoneBtn").disabled && /至少要摆两方/.test(document.getElementById("editorHint").textContent)'));
+      await place(0, 0, 0, 9);
+      await place(3, 0, 0, 0);
+      const rook = await p.eval('StartPosition.kinds(0).findIndex(k => k.type === "rook")');
+      await place(0, rook, 4, 5);
+      t(`[摆棋/${name}] 摆了三枚`, (await p.eval(count)) === 3 && (await p.eval(PIECES)) === 3);
+      if (!viewport.mobile) {   // 按住拖动；拖出棋盘就是拿掉
+        const at = s => p.eval(`(() => { const r = document.querySelector(${J(s)}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+        const drag = async (from, to) => {
+          await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...from, button: 'left', clickCount: 1 }, p.sid);
+          for (const k of [.5, 1]) await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: from.x + (to.x - from.x) * k, y: from.y + (to.y - from.y) * k, button: 'left', buttons: 1 }, p.sid);
+          await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...to, button: 'left', clickCount: 1 }, p.sid);
+        };
+        await drag(await at('#cell-4-5'), await at('#cell-6-6'));
+        t('[摆棋/电脑] 拖动换位置', await p.eval('!!window.gameInterface.editor.state.getPiece(6, 6) && !window.gameInterface.editor.state.getPiece(4, 5)'));
+        await drag(await at('#cell-6-6'), await at('.topbar__title'));
+        t('[摆棋/电脑] 拖出棋盘就是拿掉', (await p.eval(count)) === 2);
+        await p.click('#editorUndoBtn');
+        await p.click('#editorUndoBtn');
+        t('[摆棋/电脑] 撤销', await p.eval('window.gameInterface.editor.state.getPiece(4, 5).type === "rook"'));
+      }
+      if (!viewport.mobile) {   // 全程键盘：焦点不能丢
+        const press = async (key, code, text) => { for (const type of [text ? 'keyDown' : 'rawKeyDown', 'keyUp']) await cdp.send('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode: code, text }, p.sid); await sleep(60); };
+        const focus = 'document.activeElement.id || document.activeElement.className';
+        await p.eval('document.getElementById("cell-4-5").focus()');
+        await press('Enter', 13, '\r');
+        await p.eval('document.getElementById("editorRemoveBtn").focus()');
+        await press('Enter', 13, '\r');
+        t('[摆棋/电脑] 键盘拿掉后焦点回到棋盘', (await p.eval(count)) === 2 && (await p.eval(focus)) === 'cell-4-5', await p.eval(focus));
+        await press('z', 90);
+        await p.eval('document.getElementById("editorUndoBtn").focus()');
+        await press('Enter', 13, '\r');
+        t('[摆棋/电脑] 读屏念出兵的朝向', await p.eval('(() => { const e = window.gameInterface.editor, s = StartPosition.standard(); e._change(s.pieces, s.cp); const label = document.getElementById("cell-3-9").getAttribute("aria-label"); e.undo(); return label; })()') === '3列9行 红方兵，朝右');
+      }
+      await p.click('#editorDoneBtn');
+      t(`[摆棋/${name}] 回到开局窗口，写明局面`, await p.wait('/红方 2 子、黑方 1 子，红方先走/.test(document.getElementById("startSummary").textContent) && document.querySelector("#localBots [data-color=\\"1\\"]").disabled'));
+      await p.eval('document.querySelector("#localBots [data-color=\\"3\\"]").value = "easy"');
+      await p.click('#startLocalBtn');
+      await p.move(4, 5, 4, 4);
+      t(`[摆棋/${name}] 电脑接着走`, await p.wait('window.gameEngine.gameState.moveHistory.length === 2 && window.gameEngine.gameState.currentPlayer === 0'));
+      await p.reload();
+      await p.wait('!document.getElementById("confirmModal").classList.contains("hidden")');
+      await p.click('#confirmModalOk');
+      t(`[摆棋/${name}] 刷新后续上这一局`, await p.wait('window.gameEngine.gameState.moveHistory.length === 2 && window.gameEngine.gameState.start.pieces.length === 3 && window.gameEngine.gameState.outOfPlay.length === 2'));
+      await p.eval('window.replay.importText(window.replay.exportText()); window.replay.goto(1)');
+      await p.click('#replayPlayBtn');
+      t(`[摆棋/${name}] 从回放的第 1 手接着下`, await p.wait('/黑方先走/.test(document.getElementById("startSummary").textContent) && !document.getElementById("setupModal").classList.contains("hidden")'));
+      await p.click('#resetStartBtn');
+      await p.eval('document.querySelectorAll("#localBots select").forEach(s => { s.value = ""; })');
+      await p.click('#startLocalBtn');
+      await p.wait('!document.getElementById("confirmModal").classList.contains("hidden")');
+      await p.click('#confirmModalOk');
+      t(`[摆棋/${name}] 恢复标准开局`, await p.wait(`${STATE_PIECES} === 40 && window.gameEngine.gameState.start === null && window.gameEngine.gameState.currentPlayer === 0`));
+      // 下着的时候又摆了一个局面但没开：「再来一局」仍按刚下完的这局开
+      await p.move(0, 6, 0, 5);
+      await p.eval('window.gameInterface.useStart({ pieces: StartPosition.standard().pieces.slice(1), cp: 0 }); window.gameInterface.closeSetup(); window.gameEngine.perform({ type: "resign", colors: [2] })');
+      await p.wait('!document.getElementById("resultModal").classList.contains("hidden")');
+      await p.click('#resultAgainBtn');
+      t(`[摆棋/${name}] 再来一局沿用刚下完的局面`, await p.wait(`window.gameEngine.gameState.gamePhase === "playing" && window.gameEngine.gameState.moveHistory.length === 0 && ${STATE_PIECES} === 40`), await p.eval(STATE_PIECES));
+      t(`[摆棋/${name}] 无页面报错`, p.errors.length === 0, p.errors.slice(0, 3).join(' | '));
+      await p.close();
+    }
+
     // ================= 布局：各尺寸不横向溢出，横屏一屏放下；长昵称不撑破界面 =================
     {
       const p = await newPage();
@@ -381,6 +465,18 @@ class CDP {
         if (found) bad.push(`${width}x${height}: ${found}`);
       }
       t('[布局] 各尺寸不溢出、不重叠', !bad.length, bad.join(' | '));
+      // 开局窗口在矮屏上要滚动，开始按钮始终露着
+      await p.eval('Object.assign(window.onlineSession, { active: false }); window.gameInterface._setSetupMode("local"); window.gameInterface.openSetup()');
+      const hidden = [];
+      for (const [width, height] of [[360, 640], [390, 844], [844, 390], [667, 375], [1280, 720]]) {
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 900 }, p.sid);
+        await sleep(100);
+        for (const top of [0, 9999]) {
+          if (!await p.eval(`(() => { document.querySelector('#setupModal .modal-box').scrollTop = ${top}; const b = document.getElementById('startLocalBtn'), r = b.getBoundingClientRect();
+            return r.top >= 0 && r.bottom <= innerHeight && document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2).closest('button') === b; })()`)) hidden.push(`${width}x${height}@${top}`);
+        }
+      }
+      t('[布局] 开始按钮始终可见', !hidden.length, hidden.join());
       await p.close();
     }
 
@@ -517,6 +613,7 @@ class CDP {
       await p.click('#startLocalBtn');
       t('[人机] 玩家卡标出电脑和棋力', (await p.eval('document.getElementById("seat2").textContent')).includes('电脑中级')
         && !(await p.eval('document.getElementById("seat0").textContent')).includes('电脑'));
+      t('[人机] 只有队友的卡片标出队友', (await p.eval('[0, 1, 2, 3].filter(c => document.querySelector("#seat" + c + " .seat__team").textContent === "队友").join()')) === '1');
       await p.move(0, 6, 0, 5);
       t('[人机] 三家电脑自动走完，轮回真人', await p.wait(`${moves} === 4 && ${myTurn}`), await p.eval(moves));
       await p.click('#undoBtn');
@@ -534,10 +631,48 @@ class CDP {
       const setMode = v => p.eval(`(() => { const s = document.getElementById("modeSelect"); s.value = ${J(v)}; s.dispatchEvent(new Event("change", { bubbles: true })); })()`);
       await setMode('ffa');
       t('[人机] 混战也能选电脑', await botsShown());
+      // 正下着的局：开新局要先问，点“接着下”原样保留
+      const asking = '!document.getElementById("confirmModal").classList.contains("hidden")';
       await p.click('#startLocalBtn');
+      t('[防误触] 开新局先问', await p.wait(asking) && (await p.eval(moves)) === 4);
+      await p.click('#confirmModalCancel');
+      await sleep(150);
+      t('[防误触] 点“接着下”保留原局', (await p.eval(moves)) === 4 && await p.eval('document.getElementById("setupModal").classList.contains("hidden")'));
+      await p.click('#setupOpenBtn');
+      await p.click('#startLocalBtn');
+      await p.wait(asking);
+      await p.click('#confirmModalOk');
       await p.wait(`${moves} === 0`);
       await p.move(0, 6, 0, 5);
       t('[人机] 混战里三家电脑自动走完', await p.wait(`${moves} === 4 && ${myTurn}`) && (await p.eval('window.gameEngine.gameState.rules.mode')) === 'ffa', await p.eval(moves));
+      t('[标记] 三家刚走的落点都标出来', (await p.eval(`(() => { const want = window.gameEngine.gameState.moveHistory.slice(-3).map(m => 'cell-' + m.to.x + '-' + m.to.y).sort().join();
+        return [...document.querySelectorAll('.last-move-to, .recent-move')].map(n => n.id).sort().join() === want; })()`)));
+
+      // 结算写明输赢；直接回放本局；刷新后还能看上一局，开局安排和昵称也还在
+      await p.eval('document.getElementById("playerNameInput").value = "小明"; document.getElementById("playerNameInput").dispatchEvent(new Event("change", { bubbles: true }))');
+      await p.click('#surrenderBtn');
+      await p.click('#confirmModalOk');
+      await p.wait('!document.getElementById("resultModal").classList.contains("hidden") || window.gameEngine.gameState.gamePhase === "playing"');
+      await p.eval('window.gameEngine.perform({ type: "resign", colors: [1, 2] })');
+      t('[结算] 写明我的名次', await p.wait('/你是第 4 名/.test(document.getElementById("resultBody").textContent)'), await p.eval('document.getElementById("resultBody").textContent'));
+      await p.click('#resultReplayBtn');
+      t('[结算] 直接回放本局', await p.wait('window.replay.active && window.replay.moves.length === window.gameEngine.gameState.moveHistory.length'));
+      for (const type of ['rawKeyDown', 'keyUp']) await cdp.send('Input.dispatchKeyEvent', { type, key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 }, p.sid);
+      t('[回放] 方向键翻页', await p.wait('window.replay.index === 1'));
+      await p.click('#replayLastBtn');
+      t('[回放] 出局的玩家卡标出出局', (await p.eval('document.querySelector("#seat0 .seat__tag").textContent')) === '出局');
+      await p.click('#replayFirstBtn');
+      await p.click('#replayNextBtn');
+      await p.click('#replayAutoBtn');
+      t('[回放] 自动播放', await p.wait('window.replay.index === 3', 4000));
+      await p.click('#replayExitBtn');
+      await p.reload();
+      t('[记住] 上次的安排、模式和昵称', await p.wait('JSON.stringify(window.gameInterface.readBots()) === \'{"1":"normal","2":"normal","3":"normal"}\' && document.getElementById("modeSelect").value === "ffa" && document.getElementById("playerNameInput").value === "小明"'));
+      await p.eval('window.gameInterface.closeSetup()');
+      await p.click('#replayOpenBtn');
+      await p.click('#lastGameBtn');
+      t('[记录] 刷新后回放上一局', await p.wait('window.replay.active && window.replay.moves.length >= 4'));
+      await p.click('#replayExitBtn');
       t('[人机] 无页面报错', p.errors.length === 0, p.errors.slice(0, 3).join(' | '));
       await p.close();
 
@@ -568,6 +703,7 @@ class CDP {
       await host.click('#startOnlineBtn');
       await host.wait('window.gameEngine.gameState.gamePhase === "playing"');
       await host.move(0, 6, 0, 5);
+      t('[补位] 电脑走棋时名册不重建，点「踢出」不会落空', await host.eval(`(() => { const row = document.querySelector('#lobbyRoster .roster__row'); window.gameEngine.updateUI(); window.onlineSession.view.render(); return row.isConnected; })()`));
       t('[补位] 电脑自动走完，轮回房主', await host.wait(`${moves} === 4 && ${myTurn}`), await host.eval(moves));
       const guest = await newPage(null, `${BASE}?room=${room}`);
       t('[补位] 中途进来的人接替电脑', await guest.wait('window.onlineSession.myColors.length === 1 && window.gameEngine.gameState.gamePhase === "playing"')
@@ -581,6 +717,8 @@ class CDP {
       // 房主点「离开房间」：对方马上接任，房主的颜色由电脑代下
       await host.click('#setupOpenBtn');
       await host.click('#leaveRoomBtn');
+      await host.wait('!document.getElementById("confirmModal").classList.contains("hidden")');
+      await host.click('#confirmModalOk');
       t('[离开] 对方马上接任房主', await guest.wait('window.onlineSession.isHost && !window.onlineSession._tentative', 3000));
       t('[离开] 玩家卡标出电脑代下', await guest.wait('document.getElementById("seat0").textContent.includes("电脑代下")'), await guest.eval('document.getElementById("seat0").textContent'));
       await guest.eval('document.querySelectorAll(".modal-overlay").forEach(m => m.classList.add("hidden"))');

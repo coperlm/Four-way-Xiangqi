@@ -18,12 +18,13 @@ class Attention {
     update() {
         const { engine } = this, gs = engine.gameState;
         const playing = gs.gamePhase === 'playing';
-        const mine = playing && this._waitedForMe();
+        // 本地对局被回放或摆棋盖住时是停着的，不用催
+        const mine = playing && (engine.online || !engine.overlay) && this._waitedForMe();
         const turn = mine ? [engine.matchKey, gs.turn, gs.currentPlayer].join() : null;
+        const checked = mine && engine.pieceManager.isInCheck(gs.currentPlayer);
+        document.title = mine ? `${checked ? '被将军，' : ''}轮到你了 · ${this._title}` : this._title;
         if (turn !== this._turn) {
             this._turn = turn;
-            const checked = mine && engine.pieceManager.isInCheck(gs.currentPlayer);
-            document.title = mine ? `${checked ? '被将军，' : ''}轮到你了 · ${this._title}` : this._title;
             if (mine) this._nudge();
         }
         this._keepAwake(playing);

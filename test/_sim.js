@@ -84,6 +84,7 @@ const { GameState, ChessPiece } = load('js/game/GameState.js');
 Object.assign(global, { GameState, ChessPiece });
 global.PieceManager = load('js/board/PieceManager.js');
 global.RuleValidator = load('js/game/RuleValidator.js');
+global.StartPosition = load('js/game/StartPosition.js');
 const RealBoardRenderer = load('js/board/BoardRenderer.js');
 global.BoardRenderer = class extends RealBoardRenderer {
   initializeBoard() {}
@@ -101,6 +102,7 @@ const GameEngine = load('js/game/GameEngine.js');
 const Protocol = load('js/net/protocol.js');
 const OnlineSession = load('js/net/OnlineSession.js');
 const Replay = load('js/game/Replay.js');
+const BoardEditor = load('js/ui/BoardEditor.js');
 
 // ---- 内存版 Trystero（可靠有序；__drop 掉线、__cut/__heal 断链） ----
 function makeTransport() {
@@ -204,11 +206,12 @@ function client(name = 'c' + (++clientSeq)) {
   session.RECORD_KEY = 'room_' + name;
   session.TOKEN_KEY = 'token_' + name;
   const replay = new Replay(engine);
+  const editor = new BoardEditor(engine);
   const statuses = [];
   session.view.setStatus = text => statuses.push(String(text || ''));
   const results = [];
   engine.showGameResult = () => results.push(engine.gameState.winner);
-  return { name, engine, session, replay, statuses, results, get gs() { return engine.gameState; } };
+  return { name, engine, session, replay, editor, statuses, results, get gs() { return engine.gameState; } };
 }
 
 /** 模拟刷新/关页：连接消失且旧页面的定时器不再运行 */

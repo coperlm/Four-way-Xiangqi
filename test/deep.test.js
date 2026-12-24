@@ -317,7 +317,7 @@ for (let g = 0; g < 10; g++) {
   // 比对最终棋盘
   let same = true;
   for (let x = 0; x < 10 && same; x++) for (let y = 0; y < 10 && same; y++) {
-    const a = gs.board[x][y], b = rp.replayState.board[x][y];
+    const a = gs.board[x][y], b = rp.state.board[x][y];
     const ka = a ? `${a.type}${a.player}` : '.';
     const kb = b ? `${b.type}${b.player}` : '.';
     if (ka !== kb) same = false;

@@ -2,7 +2,7 @@
 class Settings {
     constructor() {
         this.KEY = 'chess4p_settings';
-        this.data = Object.assign({ theme: 'light', sound: true, vibrate: true, skin: 'wood' }, this._load());
+        this.data = Object.assign({ sound: true, vibrate: true, skin: 'wood' }, this._load());
         this._bound = false;
         this.el = null;
     }
@@ -10,7 +10,8 @@ class Settings {
     _load() { try { return JSON.parse(localStorage.getItem(this.KEY) || '{}') || {}; } catch (e) { return {}; } }
     _save() { try { localStorage.setItem(this.KEY, JSON.stringify(this.data)); } catch (e) { /* ignore */ } }
 
-    get theme() { return this.data.theme === 'dark' ? 'dark' : 'light'; }
+    /** 玩家选过的主题；没选过就跟随系统 */
+    get theme() { return this.data.theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); }
     get soundEnabled() { return !!this.data.sound; }
     get vibrateEnabled() { return !!this.data.vibrate; }
     get skin() { return ['wood', 'jade', 'ink', 'lake'].includes(this.data.skin) ? this.data.skin : 'wood'; }
@@ -24,6 +25,10 @@ class Settings {
         if (this.el.dark) {
             this.el.dark.checked = this.theme === 'dark';
             this.el.dark.addEventListener('change', () => this.setTheme(this.el.dark.checked ? 'dark' : 'light'));
+            matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+                this.apply();
+                this.el.dark.checked = this.theme === 'dark';
+            });
         }
         if (this.el.sound) {
             this.el.sound.checked = this.soundEnabled;

@@ -12,10 +12,10 @@ class BotDriver {
 
     /** 现在该走棋的电脑的棋力；null = 不该由本端替电脑走 */
     _level() {
-        const { gameState: gs, session, online, replaying } = this.engine;
+        const { gameState: gs, session, online, overlay } = this.engine;
         if (gs.gamePhase !== 'playing') return null;
-        // 联机：刚接任、还没人认账时先不走，这时的局面可能会被收回。本地看回放时暂停
-        if (online ? !session.isHost || session._tentative : replaying) return null;
+        // 联机：刚接任、还没人认账时先不走，这时的局面可能会被收回。本地看回放或摆棋时暂停
+        if (online ? !session.isHost || session._tentative : overlay) return null;
         return this.engine.botLevel(gs.currentPlayer);
     }
 

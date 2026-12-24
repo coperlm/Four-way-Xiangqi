@@ -3,6 +3,7 @@ class GameInterface {
     constructor(gameEngine) {
         this.gameEngine = gameEngine;
         this.configured = false;   // 是否已做过对局设置（未设置不允许开局）
+        this.start = null;         // 本地对局的开局局面；null = 标准开局
         
         // 联机会话（Trystero）
         this.onlineSession = null;
@@ -19,6 +20,10 @@ class GameInterface {
             this.replay.init();
             window.replay = this.replay;
         }
+
+        this.editor = new BoardEditor(gameEngine);
+        this.editor.init();
+        this.SETUP_KEY = 'chess4p_setup';
         
         this.initialize();
     }
@@ -30,6 +35,7 @@ class GameInterface {
         this._wireDialogs();
         this._wireSetup();
         this._wireTabs();
+        this._restoreSetup();
         this.openSetup(); // 默认不开始，先让玩家设置
     }
 
@@ -116,10 +122,13 @@ class GameInterface {
 
         const bind = (id, fn) => { const el = $(id); if (el) el.addEventListener('click', fn); };
         bind('botPresetBtn', () => this.writeBots({ 1: Bot.DEFAULT_LEVEL, 2: Bot.DEFAULT_LEVEL, 3: Bot.DEFAULT_LEVEL }));
+        bind('editStartBtn', () => { this.closeSetup(); this.editor.enter(this.start || StartPosition.standard()); });
+        bind('resetStartBtn', () => this._setStart(null));
         bind('setupOpenBtn', () => this.openSetup());
         bind('replayOpenBtn', () => this.openReplay());
         bind('rulesOpenBtn', () => this.openRules());
-        bind('resultReplayBtn', () => { this.closeModalById('resultModal'); this.openReplay(); });
+        bind('resultReplayBtn', () => { this.closeModalById('resultModal'); this.replay.importText(this.replay.exportText()); });
+        bind('lastGameBtn', () => this.replay.importText(this.gameEngine.persistence.loadLast()));
         bind('resultAgainBtn', () => this.playAgain());
 
         // 统一：关闭按钮（✕ 或任意带 data-close 的按钮）+ 点击遮罩关闭 + ESC 关闭最上层弹窗
@@ -192,12 +201,14 @@ class GameInterface {
         // 联机的规则在进房后由房主选，建房前不用管
         show('setupRulesGroup', active || this.setupMode === 'local');
         show('localBots', !inRoom && this.setupMode === 'local');
+        show('localStart', !inRoom && this.setupMode === 'local');
         text('setupTitle', inRoom ? '房间' : '开始对局');
         text('setupOpenLabel', inRoom ? '房间' : '新游戏');
     }
     closeSetup() { this.closeModalById('setupModal'); }
     openReplay() {
         this.openModal('replayModal');
+        document.getElementById('lastGameBtn').classList.toggle('hidden', !this.gameEngine.persistence.loadLast());
         // 还没有走子则禁用「导出回放」（空回放没有意义）
         const rp = window.replay;
         if (rp && rp.el && rp.el.export) {
@@ -227,9 +238,51 @@ class GameInterface {
         document.querySelectorAll('#localBots select').forEach(s => { s.value = bots[s.dataset.color] || ''; });
     }
 
+    /** 记住这次本地对局的安排，下次打开时照旧 */
+    _saveSetup() {
+        try { localStorage.setItem(this.SETUP_KEY, JSON.stringify({ bots: this.readBots(), rules: this.onlineSession.settings })); } catch (e) { /* 存储不可用 */ }
+    }
+
+    _restoreSetup() {
+        let saved = null;
+        try { saved = JSON.parse(localStorage.getItem(this.SETUP_KEY)); } catch (e) { /* 存储不可用或内容损坏 */ }
+        if (!saved || !saved.bots || !saved.rules) return;
+        const { mode, victory, friendlyFire } = saved.rules;
+        if (!Object.values(Config.MODES).includes(mode) || !Object.values(Config.VICTORY).includes(victory)) return;
+        this.onlineSession.settings = { mode, victory, friendlyFire: !!friendlyFire };
+        this.writeBots(Bot.seats(saved.bots));
+        this.setupMode = 'local';
+    }
+
+    /** 选定开局局面，写到开局窗口里 */
+    _setStart(start) {
+        this.start = start;
+        const counts = [0, 1, 2, 3].map(c => (start ? start.pieces.filter(p => p[3] === c).length : 10));
+        document.getElementById('startSummary').textContent = !start ? '标准开局'
+            : counts.map((n, c) => n && `${Config.PLAYER_COLORS[c].name} ${n} 子`).filter(Boolean).join('、') + `，${Config.PLAYER_COLORS[start.cp].name}先走`;
+        document.getElementById('resetStartBtn').classList.toggle('hidden', !start);
+        document.querySelectorAll('#localBots select').forEach(s => { s.disabled = !counts[s.dataset.color]; });
+    }
+
+    /** 用摆好的（或回放里的）局面开一局：回到开局窗口选谁来下 */
+    useStart(start, rules) {
+        this._setStart(start);
+        if (rules) this.onlineSession.adoptRules(rules);
+        this.setupMode = 'local';
+        this.openSetup();
+    }
+
+    /** 开局局面和当前规则合不上时说明原因 */
+    _startBlocked() {
+        const problem = this.start && StartPosition.problem(this.start, this.onlineSession.settings.mode);
+        if (problem) Utils.showMessage(problem, 'warning');
+        return !!problem;
+    }
+
     /** 续上本地存档：设置窗口让开，直接看棋盘 */
     resumeLocal() {
         this.writeBots(this.gameEngine.bots);
+        this._setStart(this.gameEngine.gameState.start);
         this._setSetupMode('local');
         this.configured = true;
         this.closeSetup();
@@ -239,6 +292,14 @@ class GameInterface {
         const os = window.onlineSession;
         if (os && os.inRoom) await os.leave();
         if (os && os._readSettingsFromUI) os._readSettingsFromUI();
+        if (this._startBlocked()) return;
+        const { gameState: gs } = this.gameEngine;
+        if (gs.gamePhase === 'playing' && gs.moveHistory.length && this.gameEngine.humansInPlay()) {
+            const ok = await Utils.confirmModal('这一局还没下完。开新的一局后，它就找不回来了。', '开新的一局', '接着下');
+            if (ok === false) this.closeSetup();
+            if (!ok) return;
+        }
+        this._saveSetup();
         this._setSetupMode('local');
         this.configured = true;
         this.gameEngine.startNewGame();
@@ -250,8 +311,14 @@ class GameInterface {
         this.closeModalById('resultModal');
         const os = window.onlineSession;
         if (os && os.suspended) os.retryConnect();
-        else if (os && os.active && !os.canStart()) this.openSetup();
-        else this.gameEngine.startNewGame();
+        else if (os && os.active) {
+            if (os.canStart()) this.gameEngine.startNewGame();
+            else this.openSetup();
+        } else {
+            this._setStart(this.gameEngine.gameState.start);   // 用刚下完那局的局面，不用后来摆了还没开的
+            if (this._startBlocked()) this.openSetup();
+            else this.gameEngine.startNewGame();
+        }
     }
 }
 

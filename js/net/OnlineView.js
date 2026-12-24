@@ -6,6 +6,7 @@ class OnlineView {
         this.el = null;
         this.unread = 0;
         this._drawDone = null;
+        this.NAME_KEY = 'chess4p_name';
     }
 
     init() {
@@ -25,7 +26,11 @@ class OnlineView {
         on(this.el.mode, 'change', settingsChanged);
         on(this.el.victory, 'change', settingsChanged);
         on(this.el.ff, 'change', settingsChanged);
-        on(this.el.name, 'change', () => s.rename(this.el.name.value));
+        on(this.el.name, 'change', () => {
+            s.rename(this.el.name.value);
+            try { localStorage.setItem(this.NAME_KEY, this.typedName()); } catch (e) { /* 存储不可用 */ }
+        });
+        try { this.el.name.value = localStorage.getItem(this.NAME_KEY) || ''; } catch (e) { /* 存储不可用 */ }
         on(this.el.create, 'click', () => s.create());
         on(this.el.invite, 'click', () => this.invite());
         if (this.el.invite && this._canShare()) this.el.invite.querySelector('span').textContent = '邀请朋友';
@@ -34,7 +39,7 @@ class OnlineView {
         on(this.el.start, 'click', () => s.startMatch());
         on(this.el.fillBots, 'click', () => s.fillBots());
         on(this.el.botLevel, 'change', () => s.setBotLevel(this.el.botLevel.value));
-        on(this.el.leave, 'click', () => s.leave());
+        on(this.el.leave, 'click', () => this.leave());
         on(this.el.retry, 'click', () => s.retryConnect());
         for (const type of ['pointerdown', 'keydown', 'wheel']) document.addEventListener(type, () => s.touch(), { passive: true });
         this._wireChat();
@@ -92,7 +97,7 @@ class OnlineView {
         if (el.fillBots) el.fillBots.disabled = s.active && s.isHost && s._lineup().length >= 4;
         show(el.retry, s.inRoom && !s.isHost);
         if (el.retry) {
-            el.retry.textContent = s.suspended ? '重新连接' : '重试连接';
+            el.retry.textContent = s.suspended ? '重新连接' : s._joinIssue === 'host-mismatch' ? '仍然加入' : '重试连接';
             el.retry.classList.toggle('btn--primary', !!s.suspended);
         }
         if (el.start) {
@@ -118,8 +123,12 @@ class OnlineView {
             b.addEventListener('click', fn);
             return b;
         };
-        const planned = s.active ? s.plannedColors() : [];
-        box.replaceChildren(...(s.active ? s.seatList() : []).map((seat, i) => {
+        const planned = s.active ? s.plannedColors() : [], seats = s.active ? s.seatList() : [];
+        // 没变化就不重建：每走一步都会刷新界面，正要点的「踢出」不能被换掉
+        const shown = JSON.stringify([seats, planned, manage, s.inProgress(), s.canEditBots(), s.started, s.hostKey, s.key]);
+        if (box.dataset.shown === shown) return;
+        box.dataset.shown = shown;
+        box.replaceChildren(...seats.map((seat, i) => {
             const seatColors = seat.colors.length ? seat.colors : planned[i] || [];
             const row = make('div', 'roster__row' + (seat.online ? '' : ' roster__row--away'));
             const dots = make('span', 'roster__dots');
@@ -168,6 +177,17 @@ class OnlineView {
     notify(text) {
         Utils.showMessage(text, 'info');
         this.setStatus(text, 'ok');
+    }
+
+    /** 还在局里时先问一句：误点一下，座位就交给电脑了 */
+    async leave() {
+        const s = this.session, gs = s.gameEngine.gameState;
+        const question = () => (!s.inProgress() || !s.myColors.some(c => gs.hasKing(c)) ? null
+            : s.isHost && !s.heir() ? '没有别人能接着当房主，离开后这一局就没了。' : '离开后由电脑替你下。用同一个房间号可以回来接着下。');
+        for (let asked = null, now; (now = question()) && now !== asked; asked = now) {   // 确认框开着时别人可能走了，后果变了就重新问
+            if (!await Utils.confirmModal(now, '离开', '接着下')) return;
+        }
+        s.leave();
     }
 
     /** 手机上用系统分享；电脑的系统分享不好用，还是复制链接 */

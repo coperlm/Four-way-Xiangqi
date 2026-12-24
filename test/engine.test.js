@@ -82,6 +82,60 @@ run('引擎结算测试', async () => {
     Utils.showMessage = showMessage;
   }
 
+  // ===== 下完的一局留着：刷新后还能回放；没走过子的局不覆盖它 =====
+  {
+    const c = client('last-game');
+    c.engine.newGame({ mode: 'ffa' });
+    c.engine.perform({ type: 'move', from: [0, 6], to: [0, 5] });
+    t('[上一局] 没下完时还没有', c.engine.persistence.loadLast() === null);
+    c.engine.perform({ type: 'draw' });
+    const again = client('last-game');
+    const text = again.engine.persistence.loadLast();
+    t('[上一局] 刷新后还在，内容完整', !!text && again.replay.verify(again.replay.parse(text)) && again.replay.parse(text).moves.length === 1);
+    again.engine.newGame();
+    again.engine.perform({ type: 'draw' });
+    t('[上一局] 一步没走就结束的不覆盖', again.engine.persistence.loadLast() === text);
+  }
+
+  // ===== 回放自动播放：逐手前进，到末尾停；手动翻页或退出就停 =====
+  {
+    const c = client();
+    c.engine.newGame();
+    for (const m of [[0, 6, 0, 5], [9, 6, 9, 5], [9, 3, 9, 4], [0, 3, 0, 4]]) c.engine.perform({ type: 'move', from: m.slice(0, 2), to: m.slice(2) });
+    const r = c.replay;
+    r.enter(r.parse(r.exportText()));
+    r.toggleAuto();
+    await advance(950);
+    t('[自动播放] 每 0.9 秒走一手', r.index === 1, r.index);
+    r.toggleAuto();
+    await advance(5000);
+    t('[自动播放] 暂停', r.index === 1, r.index);
+    r.toggleAuto();
+    await advance(1000);
+    r.goto(1);
+    await advance(5000);
+    t('[自动播放] 手动翻页就停', r.index === 1, r.index);
+    r.toggleAuto();
+    await advance(60000);
+    t('[自动播放] 到末尾停下', r.index === 4 && r._auto === null, r.index);
+    r.toggleAuto();
+    t('[自动播放] 在末尾再点：从头放', r.index === 0 && r._auto !== null);
+    r.exit();
+    await advance(1000);
+    t('[自动播放] 退出后不再动，棋盘仍是实时对局', !r.active && r.index === 0 && c.engine.boardRenderer.gameState === c.gs);
+  }
+
+  // ===== 我在哪一方：对电脑时是自己那队，几个人分属两边时没有 =====
+  {
+    const c = client(), side = (bots, rules, start) => { c.engine.newGame(rules, [], bots, start); return c.engine.mySide(); };
+    t('[我方] 一个人对电脑', side({ 1: 'easy', 2: 'easy', 3: 'easy' }) === 'TEAM1');
+    t('[我方] 两个人同队对电脑', side({ 0: 'easy', 1: 'easy' }) === 'TEAM2');
+    t('[我方] 混战对电脑', side({ 0: 'easy', 1: 'easy', 2: 'easy' }, { mode: 'ffa' }) === 'P3');
+    t('[我方] 几个人分属两边', side({ 1: 'easy' }) === null && side({}) === null);
+    const start = { pieces: [[0, 9, 'king', 0, 0], [0, 0, 'king', 3, 0]], cp: 0 };
+    t('[我方] 不在场的颜色不算', side({ 3: 'easy' }, undefined, start) === 'TEAM1');
+  }
+
   // ===== 将军横幅用被将军一方的颜色，不是走子一方的 =====
   {
     const kings = [['king', 0, 0, 9], ['king', 1, 9, 0], ['king', 2, 9, 9], ['king', 3, 0, 0]];

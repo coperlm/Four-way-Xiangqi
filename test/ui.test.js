@@ -152,7 +152,8 @@ test('较早提示的定时器不会提前收起较新的提示', () => {
 
 // ---------- 自动存档提示 ----------
 function savedGamePrompt() {
-    const p = page('js/ui/GameInterface.js', 'js/main.js');
+    const p = page('js/ui/BoardEditor.js', 'js/ui/GameInterface.js', 'js/main.js');
+    p.document.getElementById = id => p.els[id] || (/^(startSummary|resetStartBtn)$/.test(id) ? p.els.messageText : null);
     const calls = { cleared: 0, restored: 0 };
     const persistence = {
         loadGameState: () => ({ timestamp: 0 }),
@@ -161,7 +162,8 @@ function savedGamePrompt() {
     };
     p.ctx.persistence = persistence;
     // 真实的 GameInterface 绑定键盘事件（ESC 走它的处理器）
-    p.run('var gameInterface = new GameInterface({})');
+    p.run('BoardEditor.prototype.init = () => {}');
+    p.run('var gameInterface = new GameInterface({ gameState: { start: null } })');
     p.run('ChessGameApp.prototype.checkAutoSavedGame.call({ gameEngine: { persistence }, gameInterface })');
     assert.ok(!p.els.confirmModal.classList.contains('hidden'));
     return { ...p, calls };

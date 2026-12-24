@@ -100,6 +100,12 @@ class OnlineSession {
     _readSettingsFromUI() { this.view.readSettings(this.settings); }
     _syncSettingsUI() { this.view.syncSettings(); }
 
+    /** 下一局沿用某一局的规则。混战的胜利条件是固定值，不能带进组队设置 */
+    adoptRules(rules) {
+        this.settings = Object.assign({}, rules, rules.mode === Config.MODES.FFA && { victory: Config.DEFAULT_RULES.victory });
+        this._syncSettingsUI();
+    }
+
     onSettingsChanged() {
         if (this.active && !this.isHost) return;
         this._readSettingsFromUI();
@@ -158,7 +164,7 @@ class OnlineSession {
                 banned: [...this.banned],
                 seats: this.participants.map(p => ({ key: p.key, name: p.name, colors: p.colors, bot: p.bot, away: p.away })),
                 game: this.started ? gs.serialize() : null,
-                startedAt: this.gameEngine.gameStartTime,
+                played: this.gameEngine.playedMs(),
                 elapsed: this.gameEngine.turnElapsed()
             });
         }
@@ -209,7 +215,7 @@ class OnlineSession {
     _currentPin() {
         if (!this.roster) return this._pin;
         const { hostKey, seats } = this.roster;
-        return { hostKey, seatKeys: seats.filter(s => s.colors.length).map(s => s.key) };
+        return { hostKey, seatKeys: seats.filter(s => s.colors.length || !this.roster.started).map(s => s.key) };   // 开局前大家都还没有颜色
     }
 
     /** 尚未认定房主时：链接/上次记录指定的房主，或那一局的在座玩家（可能已接任） */
@@ -258,7 +264,10 @@ class OnlineSession {
     retryConnect() {
         const record = this.suspended;
         if (record) this._open(record.roomId, record.isHost, record);
-        else if (this.active && !this.isHost) this._rejoin();
+        else if (this.active && !this.isHost) {
+            if (this._joinIssue === 'host-mismatch') this._open(this.roomId, false);   // 等同于手动输入房间号
+            else this._rejoin();
+        }
     }
 
     // ================= 终局后久无操作：断开 =================
@@ -445,7 +454,8 @@ class OnlineSession {
         if (!this.participants.includes(me)) this.participants.unshift(me);
         if (record.started && record.game) {
             try {
-                this.gameEngine.loadState(record.game, record.startedAt, record.elapsed);
+                const { savedAt, startedAt, played = startedAt ? savedAt - startedAt : 0 } = record;   // 2.8 及以前存的是开始时刻
+                this.gameEngine.loadState(record.game, Date.now() - played, record.elapsed);
                 this.started = true;
                 this.gameId = record.gameId;
                 this.myColors = me.colors.slice();
@@ -556,19 +566,23 @@ class OnlineSession {
         await closed;
     }
 
+    /** 房主离开时由谁接任：优先还在下的人，其次是已出局的，最后才是观战的 */
+    heir() {
+        const rank = p => (!p.colors.length ? 0 : this._eliminated(p.colors) ? 1 : 2);
+        return this.participants.filter(p => p.key !== this.key && this._canInherit.has(p.id)).sort((a, b) => rank(b) - rank(a))[0] || null;
+    }
+
     /** 主动离开前交代一声：玩家请房主安排电脑代下，房主指定谁接任 */
     _farewell() {
         if (!this.isHost) {
             if (this.roster) this.actIntent.send({ kind: 'leave' }, { target: this.hostId });
             return;
         }
-        // 优先交给还在下的人，其次是已出局的，最后才是观战的
-        const rank = p => (!p.colors.length ? 0 : this._eliminated(p.colors) ? 1 : 2);
-        const heir = this.participants.filter(p => p.key !== this.key && this._canInherit.has(p.id)).sort((a, b) => rank(b) - rank(a))[0];
+        const heir = this.heir();
         if (!heir) return;
         const me = this._byKey(this.key);
         this._voidDraw();
-        if (this.inProgress() && rank(me) === 2) this._standIn(me);
+        if (this.inProgress() && me.colors.length && !this._eliminated(me.colors)) this._standIn(me);
         else if (!this.started || !me.colors.length) this.participants = this.participants.filter(p => p !== me);
         this._sendRoster();
         this.actYield.send({ to: heir.id, key: heir.key, leaving: true });
@@ -807,7 +821,7 @@ class OnlineSession {
 
     _joinIssueText() {
         if (this._joinIssue === 'host-mismatch') {
-            return `房间 ${this.roomId} 里的房主和邀请链接不一致。请向当前房主要一个新链接，或离开后手动输入房间号加入。`;
+            return `房间 ${this.roomId} 的房主不是发链接的那位，可能中途换过房主。确认是朋友的房间，就点「仍然加入」；拿不准就问朋友要一个新链接。`;
         }
         if (this._joinIssue === 'no-host') {
             return `找不到房主（房间号 ${this.roomId}）。请确认房主已创建房间并保持在线；若房间号无误，`
@@ -883,7 +897,7 @@ class OnlineSession {
             const known = d.term >= this.term && (d.hostKey === this.hostKey
                 ? this._hostGone || d.since >= this.roster.since
                 : d.term > this.term && (d.hostKey === this._heir
-                    || (this._hostGone && this.roster.seats.some(s => s.key === d.hostKey && s.colors.length))));
+                    || (this._hostGone && this.roster.seats.some(s => s.key === d.hostKey && (s.colors.length || !this.roster.started)))));
             if (!known) {
                 this._stray = [d, peerId];
                 if (this._hostGone) this._strayHost = true;
@@ -1167,7 +1181,7 @@ class OnlineSession {
     _snapshot() {
         return {
             term: this.term, seq: this.seq, gameId: this.gameId || '', game: this.gameEngine.gameState.serialize(),
-            startedAt: this.gameEngine.gameStartTime, elapsed: this.gameEngine.turnElapsed()
+            startedAt: this.gameEngine.gameStartTime, played: this.gameEngine.playedMs(), elapsed: this.gameEngine.turnElapsed()
         };
     }
 
@@ -1180,11 +1194,11 @@ class OnlineSession {
         const fresh = d.gameId !== this.gameId;
         // 大快照分片发送，可能晚于后发的动作到达：同一局里不能退回旧序号
         if (!fresh && d.term === this.term && d.seq < this._lastSeq) return;
-        if (fresh && this.gameEngine.replaying) this.gameEngine.replay.exit();
+        if (fresh && this.gameEngine.overlay) this.gameEngine.overlay.exit();
         const previous = this.gameId;
         this.gameId = d.gameId;   // 先换：载入时界面就会按它判断是不是新的一局
         try {
-            this.gameEngine.loadState(d.game, d.startedAt, d.elapsed);
+            this.gameEngine.loadState(d.game, d.played === undefined ? d.startedAt : Date.now() - d.played, d.elapsed);
         } catch (e) {
             this.gameId = previous;
             console.warn('[online] 丢弃无效快照', e);
@@ -1366,6 +1380,8 @@ class OnlineSession {
         const seated = this.participants.filter(p => !p.bot && p.colors.length && !this._eliminated(p.colors));
         const need = seated.filter(p => p.key === this.key || p.id);
         if (need.length < Math.min(2, seated.length)) return;
+        const gs = this.gameEngine.gameState, camp = p => gs.teamKey(p.colors[0]);
+        if (gs.rules.mode === Config.MODES.TEAM && seated.some(p => !need.some(q => camp(q) === camp(p)))) return;   // 对方整队掉线：等他们回来
         if (need.every(p => this.offer.yes.has(p.key))) this._hostAct({ type: 'draw' });
     }
 
@@ -1433,10 +1449,12 @@ class OnlineSession {
     fillBots() {
         if (!this.canEditBots()) return;
         const bot = this.fillLevel();
-        for (let n = this._lineup().length; n < 4; n++) {
+        const lineup = this._lineup(), absent = this.participants.filter(p => !lineup.includes(p));   // 先补没来的人的位置，其他人不换队
+        for (let n = lineup.length; n < 4; n++) {
             const name = ['电脑1', '电脑2', '电脑3'].find(x => !this.participants.some(p => p.bot && !p.away && p.name === x));
             // 座位键随机：没有对应的私钥，谁也冒充不了
-            this.participants.push({ key: Net.Protocol.randomId(24, '0123456789abcdef'), id: null, name, colors: [], bot });
+            const at = absent.length ? this.participants.indexOf(absent.shift()) : this.participants.length;
+            this.participants.splice(at, 0, { key: Net.Protocol.randomId(24, '0123456789abcdef'), id: null, name, colors: [], bot });
         }
         this._botsChanged();
     }

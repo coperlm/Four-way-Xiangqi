@@ -9,10 +9,12 @@ class GameEngine {
         this.persistence = new GameStatePersistence();
         this.session = null;          // OnlineSession 构造时挂入
         this.replay = null;           // Replay 构造时挂入
+        this.editor = null;           // BoardEditor 构造时挂入
         this.bots = {};               // 本地对局：由电脑控制的颜色 { 颜色: 棋力 }（联机的在座位名册里）
         this.botDriver = new BotDriver(this);
         this.attention = new Attention(this);
-        this.gameStartTime = null;
+        this.gameStartTime = null;    // 本机时钟；读档、重连后按已下的时长倒推
+        this.gameEndTime = null;
         this.turnStartedAt = null;    // 本回合开始时间（本机时钟，已扣除停表的时长）
         this._pausedAt = null;        // 当前方离线而停表的时刻
 
@@ -28,13 +30,14 @@ class GameEngine {
     }
 
     get online() { return !!(this.session && this.session.active); }
-    get replaying() { return !!(this.replay && this.replay.active); }
+    /** 盖在实时对局上面的画面：回放或摆棋；没有则为 null */
+    get overlay() { return [this.replay, this.editor].find(o => o && o.active) || null; }
 
-    /** 画面上显示的局面：回放时是回放到的那一手 */
-    get shown() { return (this.replaying && this.replay.replayState) || this.gameState; }
+    /** 画面上显示的局面 */
+    get shown() { return (this.overlay && this.overlay.state) || this.gameState; }
 
     /** 当前是否允许悔棋/认输/求和等实时对局操作 */
-    canAct() { return !this.replaying && this.gameState.gamePhase === 'playing'; }
+    canAct() { return !this.overlay && this.gameState.gamePhase === 'playing'; }
 
     /** 本局各座位由谁控制（本地对局只列出电脑） */
     owners() {
@@ -76,19 +79,21 @@ class GameEngine {
         }
         if (this.online) { this.session.startMatch(); return; }
         if (this.session) this.session.cancelPending();
-        this.newGame(this.session ? this.session.settings : Config.DEFAULT_RULES, [],
-            window.gameInterface ? window.gameInterface.readBots() : {});
-        Utils.showMessage('新游戏开始！红方先行', 'success');
+        const ui = window.gameInterface;
+        this.newGame(this.session ? this.session.settings : Config.DEFAULT_RULES, [], ui ? ui.readBots() : {}, ui ? ui.start : null);
+        Utils.showMessage(`新游戏开始！${Config.PLAYER_COLORS[this.gameState.currentPlayer].name}先行`, 'success');
     }
 
     /**
      * @param {number[]} [removedColors] 人数不足时整色移除的颜色
      * @param {Object<number,string>} [bots] 本地对局里由电脑控制的颜色
+     * @param {{pieces:Array, cp:number}|null} [start] 自己摆的开局局面
      */
-    newGame(rules, removedColors = [], bots = {}) {
-        if (this.replaying) this.replay.exit();
+    newGame(rules, removedColors = [], bots = {}, start = null) {
+        if (this.overlay) this.overlay.exit();
         const gs = this.gameState;
-        gs.reset();
+        if (start) gs.setStart(start);
+        else gs.reset();
         gs.setRules(rules);
         this.bots = Bot.seats(bots);
         for (const color of removedColors) gs.removeColor(color);
@@ -98,12 +103,15 @@ class GameEngine {
         this.boardRenderer.reset();
         if (window.sound) window.sound.play('start');
         this.commit();
+        // 自己摆的局面可能一上来就有人被将军，或先走的一方无子可动
+        const events = start ? gs.settle() : [];
+        if (events.length) this.commit(events);
     }
 
     // ================= 走子 =================
     /** 界面发起的走子：联机交给房主裁决，本地直接执行 */
     requestMove(fromX, fromY, toX, toY) {
-        if (this.replaying) return;
+        if (this.overlay) return;
         if (this.online) this.session.requestMove(fromX, fromY, toX, toY);
         else this.perform({ type: 'move', from: [fromX, fromY], to: [toX, toY] });
     }
@@ -146,7 +154,7 @@ class GameEngine {
      */
     commit(events = [], fx = {}) {
         if (!this.online || this.session.isHost) this._markTurn();
-        if (!this.replaying) {
+        if (!this.overlay) {
             const knocked = events.filter(e => e.type === 'knockout').map(e => e.player);
             // 先抓被淘汰方的“影子”再重绘，让棋子停留一下再淡出
             if (knocked.length) this.boardRenderer.fadeOutPieces(knocked);
@@ -157,7 +165,7 @@ class GameEngine {
         this.announce(events);
         if (fx.move) this.suggestDraw();
         this.updateUI();
-        if (!this.replaying) this.updateMoveHistory();
+        if (!this.overlay) this.updateMoveHistory();
 
         if (!this.online) this.save();
         this.syncEnd();
@@ -206,19 +214,20 @@ class GameEngine {
             check: ['将军', '被将军']
         };
         let first = null;
-        const lines = [];
+        const lines = [], left = [];
         for (const event of events) {
             if (event.type === 'end') continue;
             const name = Config.PLAYER_COLORS[event.player].name;
             const banner = banners[event.type === 'check' ? 'check' : event.reason];
             if (!banner) {
-                Utils.showMessage(`${name}${event.reason === 'kicked' ? '被房主移出' : '认输'}！`, 'warning');
+                left.push(name + (event.reason === 'kicked' ? '被房主移出' : '认输'));
                 continue;
             }
             first = first || [banner[0], event.player];
             lines.push(name + banner[1]);
             if (event.type === 'check' && window.sound) window.sound.play('check');
         }
+        if (left.length) Utils.showMessage(`${left.join('，')}！`, 'warning');
         if (first) Utils.showBanner(...first, lines.join(' · '));
     }
 
@@ -232,7 +241,7 @@ class GameEngine {
     /** 本地对局存档：进行中保存，终局清除 */
     save() {
         const phase = this.gameState.gamePhase;
-        if (phase === 'playing') this.persistence.saveGameState(this.gameState, this.gameStartTime, this.bots);
+        if (phase === 'playing') this.persistence.saveGameState(this.gameState, this.playedMs(), this.bots);
         else if (phase === 'finished') this.persistence.clearSavedState();
     }
 
@@ -245,25 +254,20 @@ class GameEngine {
         this.gameState.load(game);
         this.bots = Bot.seats(bots);
         this.gameStartTime = startedAt || Date.now();
+        this.gameEndTime = null;
         this._turnMark = `${this.gameState.currentPlayer}:${this.gameState.turn}`;
         this.setTurnElapsed(elapsed);
         // 本地读档后，下一局与规则界面沿用存档里的规则
-        if (this.session && !this.online) {
-            const rules = this.gameState.rules;
-            // 混战的胜利条件是固定值，不能带进下一局的组队设置
-            this.session.settings = Object.assign({}, rules,
-                rules.mode === Config.MODES.FFA && { victory: Config.DEFAULT_RULES.victory });
-            this.session._syncSettingsUI();
-        }
+        if (this.session && !this.online) this.session.adoptRules(this.gameState.rules);
         this.boardRenderer.reset();
         this.updateUI();
-        if (!this.replaying) this.updateMoveHistory();
+        if (!this.overlay) this.updateMoveHistory();
         this.syncEnd();
     }
 
     /** 回到未开局状态（离开联机房间时） */
     resetToReady() {
-        if (this.replaying) this.replay.exit();
+        if (this.overlay) this.overlay.exit();
         this.gameState.reset();
         this.bots = {};
         this.gameStartTime = null;
@@ -341,13 +345,17 @@ class GameEngine {
     /** 终局只结算一次；局面回到非终局（新开局/收到新局快照）后自动复位 */
     syncEnd() {
         if (this.gameState.gamePhase !== 'finished') {
+            this.gameEndTime = null;
             if (this._ended && window.gameInterface) window.gameInterface.closeModalById('resultModal');
             this._ended = false;
             clearTimeout(this._resultTimer);
             return;
         }
+        this.gameEndTime ??= Date.now();
         if (this._ended) return;
         this._ended = true;
+        const text = this.replay.exportText();
+        if (text) this.persistence.saveLast(text);
         if (window.sound) window.sound.play('end');
         // 认输/和棋直接结束时没有换手，选中圈与可走点要在这里清掉
         this.boardRenderer.cancelPremove();
@@ -363,6 +371,7 @@ class GameEngine {
         const colorsOf = side => Config.TEAMS[side] || [side];
         const nameOf = side => Config.TEAM_NAMES[side] || Config.PLAYER_COLORS[side].name;
         const won = gs.winner !== null && !gs.isDraw;
+        const place = (gs.ranking || []).findIndex(side => gs.teamKey(colorsOf(side)[0]) === this.mySide()) + 1;
         const make = (tag, className, text = '') => {
             const node = document.createElement(tag);
             node.className = className;
@@ -386,7 +395,8 @@ class GameEngine {
             row.append(make('span', '', [nameOf(side), players.map(s => s.name).join('、')].filter(Boolean).join(' · ')));
             list.append(row);
         });
-        document.getElementById('resultBody').replaceChildren(list,
+        const mine = !won || !place ? '' : place === 1 ? '你赢了！' : gs.rules.mode === Config.MODES.FFA ? `你是第 ${place} 名` : '你输了';
+        document.getElementById('resultBody').replaceChildren(make('p', 'result__mine', mine), list,
             make('p', 'result__stats', `共 ${gs.turn - 1} 回合 · 用时 ${this.getGameDuration()}`));
         document.getElementById('resultReplayBtn').classList.toggle('hidden', !gs.moveHistory.length);
         this.updateResultActions();
@@ -406,9 +416,11 @@ class GameEngine {
         note.classList.toggle('hidden', !waiting && !suspended);
     }
 
+    /** 本局下了多少毫秒；终局后不再增加 */
+    playedMs() { return this.gameStartTime ? Math.max(0, (this.gameEndTime ?? Date.now()) - this.gameStartTime) : 0; }
+
     getGameDuration() {
-        if (!this.gameStartTime) return '未知';
-        const duration = Date.now() - this.gameStartTime;
+        const duration = this.playedMs();
         return `${Math.floor(duration / 60000)}分${Math.floor((duration % 60000) / 1000)}秒`;
     }
 
@@ -425,7 +437,7 @@ class GameEngine {
     }
 
     /**
-     * 每步倒计时（仅提示）：只在联机对局进行中、且不在回放时计时。60 秒，≤10s 变红。
+     * 每步倒计时（仅提示）：只在联机对局进行中、且没有回放或摆棋时计时。60 秒，≤10s 变红。
      * 当前方离线时停表，回来后接着走（人不在，计时与催促都没意义）。
      */
     updateTurnTimer() {
@@ -433,7 +445,7 @@ class GameEngine {
         const live = gs.gamePhase === 'playing' && this.online;
         const away = live && this.session.isColorOffline(gs.currentPlayer);
         this._pauseTurnClock(away);
-        const running = live && !away && !this.replaying;
+        const running = live && !away && !this.overlay;
         const key = running ? `${gs.currentPlayer}:${gs.turn}:${this.turnStartedAt}` : 'off';
         if (key === this._timerKey) return;
         this._timerKey = key;
@@ -478,9 +490,9 @@ class GameEngine {
         el.classList.toggle('timer--red', sec <= 10);
     }
 
-    /** 只有对局进行中才允许操作棋盘（回放时由 Replay 接管） */
+    /** 只有对局进行中才允许操作棋盘（回放、摆棋时由它们接管） */
     updateBoardEnabled() {
-        if (!this.replaying) this.boardRenderer.setEnabled(this.gameState.gamePhase === 'playing');
+        if (!this.overlay) this.boardRenderer.setEnabled(this.gameState.gamePhase === 'playing');
     }
 
     /** 顶栏：轮到谁、第几回合 */
@@ -488,18 +500,20 @@ class GameEngine {
         const el = document.getElementById('gameStatus');
         if (!el) return;
         const { gamePhase, currentPlayer, turn } = this.gameState;
-        const playing = gamePhase === 'playing' && !this.replaying;
+        const { overlay } = this;
+        const playing = gamePhase === 'playing' && !overlay;
         const pill = document.getElementById('turnPill');
         pill.classList.toggle('hidden', !playing);
         pill.dataset.p = String(currentPlayer);
         document.getElementById('currentPlayer').textContent = Config.PLAYER_COLORS[currentPlayer].name;
-        el.textContent = this.replaying ? '回放中' : playing ? `第${turn}回合` : gamePhase === 'ready' ? '未开始' : '对局结束';
+        el.textContent = overlay ? (overlay === this.editor ? '摆棋' : '回放中') : playing ? `第${turn}回合` : gamePhase === 'ready' ? '未开始' : '对局结束';
     }
 
     /** 四张玩家卡：昵称、状态、剩余与被吃棋子、是否轮到他 */
     updateSeats() {
         const gs = this.shown;
-        const players = gs === this.gameState ? this.owners() : [];
+        const live = gs === this.gameState, players = live ? this.owners() : [], side = live && this.mySide();
+        const teams = gs.rules.mode === Config.MODES.TEAM;
         const lost = [[], [], [], []];
         for (const m of gs.moveHistory) if (m.captured) lost[m.captured.player].unshift(m.captured.type);
 
@@ -509,7 +523,7 @@ class GameEngine {
             const owner = players.find(s => s.colors.includes(p));
             const mine = !!owner && this.online && owner.key === this.session.key;
             const absent = gs.outOfPlay.includes(p);
-            const out = !absent && !gs.pieceCounts[p];
+            const out = gs.eliminationOrder.includes(p);
             const color = Config.PLAYER_COLORS[p].name;
             const set = (part, text) => {
                 const el = seat.querySelector(`.seat__${part}`);
@@ -517,7 +531,8 @@ class GameEngine {
             };
             set('name', (owner && owner.name) || color);
             set('tag', absent ? '未上场' : out ? '出局' : mine ? '你' : !owner ? '' : owner.away ? '电脑代下' : owner.bot ? Bot.label(Bot.level(owner.bot)) : owner.online ? '' : '离线');
-            set('team', owner ? color : gs.rules.mode === Config.MODES.TEAM ? Config.TEAM_NAMES[Config.TEAMS.TEAM1.includes(p) ? 'TEAM1' : 'TEAM2'] : '');
+            const mate = teams && !absent && gs.teamKey(p) === side && (this.online ? !mine : !!owner);
+            set('team', mate ? '队友' : owner ? color : teams ? Config.TEAM_NAMES[gs.teamKey(p)] : '');
             set('count', `${gs.pieceCounts[p]} 子`);
             const glyphs = lost[p].map(type => Config.PIECE_NAMES[p][type]).join('');
             if (seat.dataset.lost !== glyphs) {
@@ -525,9 +540,18 @@ class GameEngine {
                 seat.querySelector('.seat__lost').innerHTML = [...glyphs].map(g => `<span>${g}</span>`).join('');
             }
             seat.classList.toggle('seat--mine', mine);
+            seat.classList.toggle('seat--mate', mate);
             seat.classList.toggle('seat--out', absent || out);
             seat.classList.toggle('seat--active', gs.gamePhase === 'playing' && gs.currentPlayer === p);
         }
+    }
+
+    /** 本机的人在哪一方（阵营键）；旁观，或几个人轮流用一台设备、分属两边时为 null */
+    mySide() {
+        const gs = this.gameState;
+        const mine = this.online ? this.session.myColors : [0, 1, 2, 3].filter(c => !this.botLevel(c) && !gs.outOfPlay.includes(c));
+        const sides = new Set(mine.map(c => gs.teamKey(c)));
+        return sides.size === 1 ? [...sides][0] : null;
     }
 
     /** 本机的人是否还在这一局里（不是旁观，也没有全部出局） */
@@ -592,6 +616,15 @@ class GameEngine {
         if (e.ctrlKey && e.key === 'n') {
             e.preventDefault();
             if (window.gameInterface) window.gameInterface.openSetup();
+            return;
+        }
+        if (this.editor && this.editor.active) {
+            if (!window.gameInterface._topDialog()) this.editor.onKey(e);
+            return;
+        }
+        if (this.overlay) {   // 正在看回放
+            const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+            if (step && !window.gameInterface._topDialog()) this.replay.goto(this.replay.index + step);
             return;
         }
         if (!this.canAct()) return;

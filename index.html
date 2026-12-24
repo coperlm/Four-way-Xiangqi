@@ -30,11 +30,13 @@
     <script defer src="js/game/GameState.js"></script>
     <script defer src="js/board/PieceManager.js"></script>
     <script defer src="js/game/RuleValidator.js"></script>
+    <script defer src="js/game/StartPosition.js"></script>
     <script defer src="js/board/BoardRenderer.js"></script>
     <script defer src="js/ai/Bot.js"></script>
     <script defer src="js/ai/BotDriver.js"></script>
     <script defer src="js/ui/Attention.js"></script>
     <script defer src="js/game/GameEngine.js"></script>
+    <script defer src="js/ui/BoardEditor.js"></script>
     <script defer src="js/ui/GameInterface.js"></script>
     <script defer src="js/net/protocol.js"></script>
     <script defer src="js/net/OnlineView.js"></script>
@@ -142,8 +144,35 @@
                 <button id="replayPrevBtn" class="btn"><svg class="ico"><use href="#i-prev"/></svg></button>
                 <button id="replayNextBtn" class="btn"><svg class="ico"><use href="#i-next"/></svg></button>
                 <button id="replayLastBtn" class="btn"><svg class="ico"><use href="#i-last"/></svg></button>
+                <button id="replayAutoBtn" class="btn">播放</button>
+                <button id="replayPlayBtn" class="btn">从这里接着下</button>
                 <button id="replayExitBtn" class="btn btn--primary">退出</button>
             </div>
+
+            <!-- 摆棋（摆棋时取代上面的操作按钮） -->
+            <section id="editorBar" class="panel editor hidden" aria-label="摆棋">
+                <div id="editorHint" class="note" role="status"></div>
+                <div id="editorColors" class="editor__colors" role="group" aria-label="哪一方的棋子">
+                    <button type="button" class="p0" data-player="0">红</button>
+                    <button type="button" class="p2" data-player="2">绿</button>
+                    <button type="button" class="p1" data-player="1">蓝</button>
+                    <button type="button" class="p3" data-player="3">黑</button>
+                </div>
+                <div id="editorBox" class="editor__box"></div>
+                <div class="editor__tools">
+                    <button id="editorUndoBtn" class="btn btn--small" type="button">撤销</button>
+                    <button id="editorRemoveBtn" class="btn btn--small" type="button">拿掉</button>
+                    <button id="editorClearBtn" class="btn btn--small" type="button">清空</button>
+                    <button id="editorFillBtn" class="btn btn--small" type="button">摆满</button>
+                </div>
+                <div class="editor__end">
+                    <select id="editorFirst" class="input" aria-label="谁先走">
+                        <option value="0">红方先走</option><option value="2">绿方先走</option><option value="1">蓝方先走</option><option value="3">黑方先走</option>
+                    </select>
+                    <button id="editorCancelBtn" class="btn" type="button">取消</button>
+                    <button id="editorDoneBtn" class="btn btn--primary" type="button">摆好了</button>
+                </div>
+            </section>
 
             <!-- 联机房间状态（联机时显示） -->
             <section id="onlineInfoPanel" class="panel hidden">
@@ -238,6 +267,17 @@
                         <option value="">真人</option><option value="easy">初级电脑</option><option value="normal">中级电脑</option><option value="hard">高级电脑</option>
                     </select></label>
                 </div>
+            </div>
+
+            <div id="localStart" class="form-group hidden">
+                <div class="bots-head">
+                    <span class="field-label">开局局面</span>
+                    <span class="start-buttons">
+                        <button id="resetStartBtn" class="btn btn--small hidden" type="button">恢复标准</button>
+                        <button id="editStartBtn" class="btn btn--small" type="button">自己摆棋</button>
+                    </span>
+                </div>
+                <div id="startSummary" class="note">标准开局</div>
             </div>
 
             <div id="setupRulesGroup" class="form-group hidden">
@@ -358,9 +398,17 @@
                     <li>四个角各是一家：黑（左上）、蓝（右上）、红（左下）、绿（右下），对角是队友。</li>
                     <li>记谱用两位数字表示一个点：<code>95</code> 就是第 9 列第 5 行，对应棋盘边上的数字。</li>
                 </ul>
+                <h4>自己摆棋</h4>
+                <ul>
+                    <li>新游戏 → 本地对战 → 「自己摆棋」，可以摆残局，也可以给某一方让子。没有将帅的颜色不上场。</li>
+                    <li>棋子只能放在按规则走得到的位置，比如士只能在九宫的斜线上。兵卒角上的箭头是它的朝向。</li>
+                    <li>看回放时点「从这里接着下」，就从那一手重新开一局。</li>
+                </ul>
                 <h4>记录与回放</h4>
                 <ul>
-                    <li>「记录」里可以把对局导出成 <code>.xq4</code> 文件，或复制成一段文本；导入后可以逐手查看。</li>
+                    <li>下完后点「回放本局」逐手查看。关掉页面也没关系，「记录」里会留着最近下完的一局。</li>
+                    <li>「记录」里可以把对局导出成 <code>.xq4</code> 文件，或复制成一段文本，发给朋友导入。</li>
+                    <li>看回放时可以自动播放，电脑上也能按左右方向键。</li>
                     <li>内容若被改动过，校验会失败并拒绝导入。</li>
                 </ul>
             </div>
@@ -459,6 +507,9 @@
                 <button id="exportReplayBtn" class="btn btn--primary">导出文件</button>
                 <button id="importReplayBtn" class="btn">导入文件</button>
             </div>
+            <div class="row">
+                <button id="lastGameBtn" class="btn hidden">回放上一局</button>
+            </div>
             <input id="importReplayInput" type="file" class="hidden">
             <label class="field-label" for="replayText">或者用文本分享</label>
             <textarea id="replayText" class="input" rows="3" placeholder="复制出去分享，或把收到的文本粘贴到这里" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
@@ -478,7 +529,7 @@
             <div id="resultBody"></div>
             <p id="resultWaiting" class="result__stats hidden">等房主开下一局</p>
             <div class="modal-actions">
-                <button id="resultReplayBtn" class="btn">查看记录</button>
+                <button id="resultReplayBtn" class="btn">回放本局</button>
                 <button id="resultAgainBtn" class="btn btn--primary"><svg class="ico"><use href="#i-again"/></svg><span>再来一局</span></button>
             </div>
         </div>
