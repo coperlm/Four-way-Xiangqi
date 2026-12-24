@@ -452,36 +452,22 @@ video {
 .fixed{ position:fixed; }
 .relative{ position:relative; }
 .inset-0{ inset:0; }
-.z-50{ z-index:50; }
 .mx-auto{ margin-left:auto; margin-right:auto; }
 .mb-2{ margin-bottom:.5rem; }
 .mb-4{ margin-bottom:1rem; }
-.mb-6{ margin-bottom:1.5rem; }
-.mr-2{ margin-right:.5rem; }
 .mt-4{ margin-top:1rem; }
 .flex{ display:flex; }
 .flex-col{ flex-direction:column; }
 .items-center{ align-items:center; }
 .justify-center{ justify-content:center; }
 .gap-8{ gap:2rem; }
-.space-y-1 > :not([hidden]) ~ :not([hidden]){ margin-top:.25rem; }
-.h-2{ height:.5rem; }
-.h-12{ height:3rem; }
-.w-2{ width:.5rem; }
-.w-12{ width:3rem; }
 .min-h-screen{ min-height:100vh; }
 .max-w-md{ max-width:28rem; }
 .overflow-y-auto{ overflow-y:auto; }
 .rounded{ border-radius:.25rem; }
 .rounded-lg{ border-radius:.5rem; }
-.rounded-full{ border-radius:9999px; }
 .shadow-lg{ box-shadow:0 10px 15px -3px rgb(0 0 0 / .1), 0 4px 6px -4px rgb(0 0 0 / .1); }
-.border-4{ border-width:4px; }
-.border-amber-300{ border-color:#fcd34d; }
-.border-t-amber-600{ border-top-color:#d97706; }
 .bg-white{ background-color:#fff; }
-.bg-white.bg-opacity-50{ background-color:rgb(255 255 255 / .5); }
-.bg-gradient-to-br{ background-image:linear-gradient(to bottom right, #fffbeb, #fef3c7); }
 .bg-red-50{ background-color:#fef2f2; }
 .bg-red-500{ background-color:#dc2626; }
 .bg-blue-500{ background-color:#2563eb; }
@@ -496,13 +482,9 @@ video {
 .text-center{ text-align:center; }
 .text-sm{ font-size:.875rem; line-height:1.25rem; }
 .text-xl{ font-size:1.25rem; line-height:1.75rem; }
-.text-4xl{ font-size:2.25rem; line-height:2.5rem; }
 .text-6xl{ font-size:3.75rem; line-height:1; }
 .font-bold{ font-weight:700; }
 .text-white{ color:#fff; }
-.text-amber-600{ color:#d97706; }
-.text-amber-700{ color:#b45309; }
-.text-amber-800{ color:#92400e; }
 .text-red-800{ color:#991b1b; }
 .text-gray-500{ color:#6b7280; }
 .text-gray-600{ color:#4b5563; }
@@ -511,8 +493,6 @@ video {
 .text-blue-600{ color:var(--blue); }
 .text-green-600{ color:var(--green); }
 .text-gray-800{ color:var(--black); }
-.animate-spin{ animation:spin 1s linear infinite; }
-@keyframes spin{ to{ transform:rotate(360deg); } }
 
 @media (min-width:1024px){
   .lg\:flex-row{ flex-direction:row; }
@@ -599,7 +579,13 @@ main h3{ color:var(--walnut-2); letter-spacing:.04em; }
 .move-history > div{ padding:.28rem .5rem; border-radius:8px; background:#faf6ef; border:1px solid rgba(138,90,43,.10); }
 
 /* ===================== 棋盘 ===================== */
-#chessBoard{ padding:1rem; background:
+/* 格子由脚本生成。在那之前先按同样的算法（BoardRenderer.calculateBoardSize）占好位置，避免页面跳动 */
+#boardCol{ container-type:inline-size; }
+#chessBoard{ --pad:1rem; --fit:min(60vw, 70dvh, 100cqw - 40px);
+  --cell:clamp(24px, round(down, var(--fit) / 10, 1px), 70px);
+  width:calc(var(--cell) * 10 + var(--pad) * 2 + 12px); height:calc(var(--cell) * 10 + var(--pad) * 2 + 12px); }
+@media (orientation:portrait){ #chessBoard{ --fit:min(95vw, 50dvh, 100cqw - 40px); } }
+#chessBoard{ padding:var(--pad); background:
   repeating-linear-gradient(91deg, var(--grain) 0 1.5px, transparent 1.5px 10px, var(--grain) 10px 11.5px, transparent 11.5px 24px),
   repeating-linear-gradient(89deg, transparent 0 15px, var(--grain) 15px 16px, transparent 16px 33px),
   linear-gradient(160deg,var(--board-a),var(--board-b));
@@ -702,6 +688,13 @@ html[data-theme="dark"] .chess-cell.premove-from, html[data-theme="dark"] .chess
 #messageToast{ position:fixed; right:calc(env(safe-area-inset-right,0px) + 1rem); bottom:calc(env(safe-area-inset-bottom,0px) + 1rem);
   z-index:1300; pointer-events:none; max-width:calc(100vw - 2rem); padding:.75rem 1.5rem; border-radius:12px;
   color:#fff; font-weight:600; box-shadow:var(--shadow); transition:transform .3s cubic-bezier(.4,0,.2,1); }
+
+/* ===================== 新版本提示：开局时设置弹窗是打开的，所以要在弹窗之上 ===================== */
+.update-bar{ position:fixed; left:50%; top:calc(env(safe-area-inset-top,0px) + .5rem); transform:translateX(-50%); z-index:1250;
+  display:flex; align-items:center; gap:.5rem; padding:.4rem .5rem .4rem .9rem; white-space:nowrap; font-weight:600;
+  color:var(--ink); background:#fff; border:1px solid rgba(138,90,43,.25); border-radius:12px; box-shadow:var(--shadow); }
+.update-bar .online-btn{ flex:none; width:auto; margin:0; }
+html[data-theme="dark"] .update-bar{ background:#1c1815; border-color:rgba(160,120,70,.35); }
 
 /* ===================== 回放控制条 ===================== */
 .replay-bar{ position:fixed; left:50%; bottom:calc(env(safe-area-inset-bottom,0px) + 1rem); transform:translateX(-50%);
@@ -988,7 +981,7 @@ html[data-skin="lake"]{ --board-a:#e5eef9; --board-b:#d2e3f4; --board-frame:#2b5
   .move-history:has(.replay-move){ flex-direction:column; overflow-x:hidden; overflow-y:auto; max-height:38vh; }
   .move-history:has(.replay-move) > div{ flex:initial; }
 
-  #chessBoard{ padding:8px; }
+  #chessBoard{ --pad:8px; }
 }
 
 /* 放在最后：任何组件自带的 display 都不能让 .hidden 失效 */

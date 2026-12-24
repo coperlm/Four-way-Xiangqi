@@ -55,26 +55,18 @@ class Config {
         { urls: 'stun:stun1.l.google.com:19302' }
     ];
 
-    // TURN 中继：对称 NAT / 运营商 CGNAT 下唯一可靠的兜底。
-    // **不在源码里写凭据**（本仓库公开）：改为构建/部署时由 tools/inject-ice.js 生成
-    // js/utils/ice-secrets.js（gitignore 掉），运行时经 window.__CHESS4P_TURN__ 合并进来。
-    // 凭据来源：CI = GitHub Secret `CHESS4P_TURN_JSON`；本地 = 仓库根 Metered.txt。详见 README。
-    // 这里保留为空数组，也可手动硬编码（不建议：会入库）。
-    static ICE_TURN_SERVERS = [];
+    // TURN 中继：对称 NAT / 运营商 CGNAT 下唯一可靠的兜底。源码里不写凭据：部署时由 tools/inject-ice.js
+    // 生成 js/net/turn.json（不入库），OnlineSession 每次进房前取最新的一份放到这里。详见 README。
+    static turnServers = [];
 
-    /** 运行时注入的 TURN 凭据（由 tools/inject-ice.js 生成 js/utils/ice-secrets.js；仓库里不含凭据） */
-    static _injectedTurn() {
-        return (typeof window !== 'undefined' && Array.isArray(window.__CHESS4P_TURN__)) ? window.__CHESS4P_TURN__ : [];
-    }
-
-    /** 供 Trystero rtcConfig.iceServers 使用的完整 ICE 列表（内置 STUN + 手填 TURN + 注入的 TURN）。 */
+    /** 供 Trystero rtcConfig.iceServers 使用的完整 ICE 列表 */
     static iceServers() {
-        return [...Config.ICE_STUN_SERVERS, ...Config.ICE_TURN_SERVERS, ...Config._injectedTurn()];
+        return [...Config.ICE_STUN_SERVERS, ...Config.turnServers];
     }
 
     /** 是否配置了 TURN（用于区分“无法直连”与“中继也不通”的提示文案）。 */
     static hasTurnServer() {
-        return [...Config.ICE_TURN_SERVERS, ...Config._injectedTurn()].some(s => {
+        return Config.turnServers.some(s => {
             const urls = Array.isArray(s.urls) ? s.urls : [s.urls];
             return urls.some(u => /^turns?:/i.test(u || ''));
         });

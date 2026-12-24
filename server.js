@@ -71,7 +71,8 @@ function sendError(res, status) {
     res.end(ERROR_PAGES[status]);
 }
 
-function createServer() {
+/** @param {string} [root] 站点根目录：默认是源码，也可以是 stage-site 的产物 */
+function createServer(root = __dirname) {
     return http.createServer((req, res) => {
         res.setHeader('X-Content-Type-Options', 'nosniff');
         if (req.method !== 'GET' && req.method !== 'HEAD') return sendError(res, 405);
@@ -79,7 +80,7 @@ function createServer() {
         const { status, rel } = resolveAsset(req.url);
         if (status !== 200) return sendError(res, status);
 
-        fs.readFile(path.join(__dirname, rel), (err, content) => {
+        fs.readFile(path.join(root, rel), (err, content) => {
             if (err) {
                 const missing = ['ENOENT', 'EISDIR', 'ENOTDIR', 'ENAMETOOLONG'].includes(err.code);
                 return sendError(res, missing ? 404 : 500);

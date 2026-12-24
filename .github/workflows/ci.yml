@@ -24,7 +24,9 @@ jobs:
       # PR 拿不到 Secret：这里生成的是空 TURN 列表，只为校验站点产物引用完整
       - run: npm run inject:ice
       - run: npm run stage:site
-      - name: 真浏览器 E2E
+      - name: 真浏览器 E2E（跑构建产物，与线上一致）
+        env:
+          SITE_ROOT: .site
         run: |
           export CHROME="$(command -v google-chrome)"
           npm run e2e

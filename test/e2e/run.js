@@ -1,6 +1,6 @@
 /**
  * 真浏览器端到端测试（系统 chromium + 原生 CDP，零依赖）
- * 运行: npm run e2e    （CHROME=/path/to/chrome 可覆盖浏览器）
+ * 运行: npm run e2e    （CHROME=/path/to/chrome 可覆盖浏览器；SITE_ROOT=.site 改测构建产物，并加测缓存与更新）
  *
  * 起一个只监听本机的静态服务（server.js），开多个**互相隔离**的浏览器上下文（各自独立
  * localStorage → 不同身份）。联机库的脚本请求被拦截并换成 test/e2e/transport.js，
@@ -11,6 +11,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { createServer } = require('../../server.js');
+const { integrity } = require('../../tools/stage-site.js');
 
 const CHROME = process.env.CHROME || '/usr/bin/chromium';
 const VENDOR = 'vendor/trystero.nostr.iife.js';
@@ -49,7 +50,12 @@ class CDP {
 }
 
 (async () => {
-  const server = createServer();
+  // 测构建产物时用一份副本：更新用例要在运行中“发布”新版
+  const site = process.env.SITE_ROOT && fs.mkdtempSync(path.join(os.tmpdir(), 'chess-site-'));
+  if (site) fs.cpSync(process.env.SITE_ROOT, site, { recursive: true });
+  const server = createServer(site || undefined);
+  const hits = [];
+  server.on('request', req => hits.push(req.url));
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   const BASE = `http://127.0.0.1:${server.address().port}/`;
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'chess-e2e-'));
@@ -136,7 +142,7 @@ class CDP {
       for (const domain of ['Runtime.enable', 'Page.enable', 'Log.enable']) await cdp.send(domain, {}, sessionId);
       await cdp.send('Runtime.addBinding', { name: '__cdpSend' }, sessionId);
       await cdp.send('Network.enable', {}, sessionId);
-      await cdp.send('Network.setBypassServiceWorker', { bypass: true }, sessionId);
+      if (!extra.serviceWorker) await cdp.send('Network.setBypassServiceWorker', { bypass: true }, sessionId);
       await cdp.send('Fetch.enable', { patterns: [{ urlPattern: '*' + VENDOR }] }, sessionId);
       if (extra.viewport) await cdp.send('Emulation.setDeviceMetricsOverride', extra.viewport, sessionId);
       await cdp.send('Page.navigate', { url }, sessionId);
@@ -149,7 +155,7 @@ class CDP {
       page.wait = async (expr, ms = 8000) => {
         const t0 = Date.now();
         while (Date.now() - t0 < ms) {
-          try { if (await page.eval(`!!(${expr})`)) return true; } catch (e) { /* 页面跳转中 */ }
+          try { if (await page.eval(`(async () => !!(await (${expr})))()`)) return true; } catch (e) { /* 页面跳转中 */ }
           await sleep(60);
         }
         return false;
@@ -181,12 +187,19 @@ class CDP {
     const PIECES = 'document.querySelectorAll("#chessBoard .chess-piece").length';
     const STATE_PIECES = 'window.gameEngine.gameState.board.flat().filter(Boolean).length';
     const startLocal = async page => { await page.click('#modeLocalBtn'); await page.click('#startLocalBtn'); };
+    /** 脚本运行前样式给棋盘占的位置，与生成后的实际大小之差 */
+    const boardJump = page => page.eval(`(() => { const board = document.getElementById('chessBoard'), blank = board.cloneNode(false);
+      const real = board.getBoundingClientRect(); blank.removeAttribute('style'); board.replaceWith(blank);
+      const kept = blank.getBoundingClientRect(); blank.replaceWith(board);
+      return Math.max(Math.abs(real.width - kept.width), Math.abs(real.height - kept.height)); })()`);
     const hideModals = page => page.eval('document.querySelectorAll(".modal-overlay").forEach(m => m.classList.add("hidden"))');
 
     // ================= 本地对局 =================
     {
       const p = await newPage();
       t('[本地] 首屏不下载联机库', (await p.eval('typeof Trystero')) === 'undefined');
+      const jump = await boardJump(p);
+      t('[加载] 桌面：棋盘出现时页面不跳动', jump < 1, jump);
       await startLocal(p);
       await p.move(0, 6, 0, 5);
       t('[本地] 真实点击走子', (await p.eval('window.gameEngine.gameState.moveHistory.length')) === 1);
@@ -269,7 +282,27 @@ class CDP {
       await p.click('#replayExitBtn');
       t('[回放] 退出后回到实时局面', (await p.eval('window.gameEngine.boardRenderer.gameState === window.gameEngine.gameState')));
 
-      t('[本地] 无页面报错', p.errors.filter(e => !/ice-secrets/.test(e)).length === 0, p.errors.slice(0, 3).join(' | '));
+      // 历史面板与棋盘都是增量更新：走子、悔棋、出入回放之后要和局面逐项一致
+      const PANEL = `JSON.stringify((() => { const gs = window.gameEngine.gameState, text = s => [...document.querySelectorAll('#moveHistory > ' + s)].filter(n => n.getClientRects().length).map(n => n.textContent);
+        const shown = text('div'), want = gs.moveHistory.map(m => Notation.format(m)).reverse();
+        if (gs.undoLog.length) want.push('悔棋记录', ...gs.undoLog.map(m => '↩ ' + Notation.format(m)).reverse());
+        const board = [...document.querySelectorAll('.chess-cell')].filter(c => {
+          const q = gs.getPiece(+c.dataset.x, +c.dataset.y), el = c.querySelectorAll('.chess-piece');
+          return q ? el.length !== 1 || el[0].textContent !== q.getName() || +el[0].dataset.player !== q.player
+            || el[0].classList.contains('turn-active') !== (q.player === gs.currentPlayer) : el.length; }).map(c => c.id);
+        return shown.join() === want.join() && !board.length ? 'ok' : { shown, want, board }; })())`;
+      const auto = n => p.eval(`(() => { const ge = window.gameEngine, gs = ge.gameState;
+        for (let i = 0; i < ${n}; i++) { const own = gs.board.flat().filter(q => q && q.player === gs.currentPlayer);
+          ge.requestMove(...own.flatMap(q => ge.ruleValidator.getValidMoves(q.x, q.y).map(m => [q.x, q.y, m.x, m.y])).at(-1)); } })()`);
+      const panel = [await p.eval(PANEL)];
+      await auto(5); panel.push(await p.eval(PANEL));
+      await p.eval('window.gameEngine.perform({ type: "undo" }); window.gameEngine.perform({ type: "undo" })'); panel.push(await p.eval(PANEL));
+      await auto(3); panel.push(await p.eval(PANEL));
+      await p.eval('window.replay.importText(window.replay.exportText()); window.replay.goto(3); window.replay.exit()'); panel.push(await p.eval(PANEL));
+      await p.eval('window.gameEngine.newGame({ mode: "team" })'); panel.push(await p.eval(PANEL));
+      t('[增量] 画面与历史面板始终和局面一致', panel.every(s => s === '"ok"'), panel.join(' '));
+
+      t('[本地] 无页面报错', p.errors.length === 0, p.errors.slice(0, 3).join(' | '));
       await p.close();
     }
 
@@ -277,6 +310,8 @@ class CDP {
     {
       const p = await newPage(null, BASE, { viewport: { width: 390, height: 844, deviceScaleFactor: 2, mobile: true } });
       await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true }, p.sid);
+      const jump = await boardJump(p);
+      t('[加载] 手机：棋盘出现时页面不跳动', jump < 1, jump);
       await startLocal(p);
       const center = id => p.eval(`(() => { const r = document.getElementById(${J(id)}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
       const touch = (type, point) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: point ? [point] : [] }, p.sid);
@@ -400,7 +435,51 @@ class CDP {
         t('[联机] 第二局历史清空且同步', (await converge(rest)) && (await resigner.eval('window.gameEngine.gameState.moveHistory.length')) === 0
           && !(await resigner.eval('!document.getElementById("resultModal").classList.contains("hidden")')));
       }
-      for (const p of rest) t('[联机] 无页面报错', p.errors.filter(e => !/ice-secrets/.test(e)).length === 0, p.errors.slice(0, 3).join(' | '));
+      for (const p of rest) t('[联机] 无页面报错', p.errors.length === 0, p.errors.slice(0, 3).join(' | '));
+    }
+
+    // ================= 缓存与更新（只有构建产物才启用 Service Worker 缓存） =================
+    if (site) {
+      const p = await newPage(null, BASE, { serviceWorker: true });
+      const version = await p.eval('document.getElementById("appVersion").textContent');
+      t('[缓存] 首次打开后装好', await p.wait('navigator.serviceWorker.controller'));
+      hits.length = 0;
+      await p.reload();
+      t('[缓存] 再次打开不重新下载', !hits.some(u => u === '/' || /\.(js|css)$/.test(u) && !u.includes('service-worker')), hits.join(' '));
+
+      const edit = (file, from, to) => {
+        const f = path.join(site, file), text = fs.readFileSync(f, 'utf8');
+        fs.writeFileSync(f, text.replace(from, to));
+      };
+      const page = () => integrity(fs.readFileSync(path.join(site, 'index.html')));
+      const before = page();
+      const check = () => p.eval('navigator.serviceWorker.getRegistration().then(r => r.update()).then(() => 1)');
+      edit('index.html', version, 'v99.0.0');
+      edit('service-worker.js', /const BUILD = "[^"]+"/, 'const BUILD = "99.0.0-test"');
+      await startLocal(p);
+      await p.move(0, 6, 0, 5);
+      await check();
+      await p.wait('navigator.serviceWorker.getRegistration().then(r => !r.installing)');
+      t('[更新] 文件与清单对不上时不安装', (await p.eval('document.getElementById("updateBar").classList.contains("hidden") && navigator.serviceWorker.getRegistration().then(r => !r.waiting)')));
+      edit('service-worker.js', before, page());
+      await check();
+      t('[更新] 新版装好后提示', await p.wait('!document.getElementById("updateBar").classList.contains("hidden")'));
+      t('[更新] 不打断正在下的棋', (await p.eval('window.gameEngine.gameState.moveHistory.length')) === 1);
+      // 设置弹窗开着时，键盘也要够得到浮在上面的提示，但仍不能跑到弹窗后面
+      await p.eval('window.gameInterface.openSetup()');
+      const focused = [];
+      for (let i = 0; i < 16; i++) {
+        for (const type of ['rawKeyDown', 'keyUp']) await cdp.send('Input.dispatchKeyEvent', { type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 }, p.sid);
+        focused.push(await p.eval('(n => n.closest("#updateBar") ? n.id : n.closest("#setupModal") ? "modal" : "outside " + (n.id || n.tagName))(document.activeElement)'));
+      }
+      t('[更新] 弹窗打开时 Tab 能到提示按钮且不出圈', ['updateNowBtn', 'updateLaterBtn', 'modal'].every(k => focused.includes(k))
+        && !focused.some(k => k.startsWith('outside')), focused.join());
+      await p.click('#updateNowBtn');
+      t('[更新] 点刷新后换成新版', await p.wait('document.getElementById("appVersion").textContent === "v99.0.0"'));
+      t('[更新] 刷新后仍可续局', await p.wait('!document.getElementById("confirmModal").classList.contains("hidden")'));
+      t('[更新] 旧缓存已清掉', (await p.eval('caches.keys().then(k => k.join())')) === 'chess-4p-build-99.0.0-test');
+      t('[更新] 无页面报错', p.errors.length === 0, p.errors.slice(0, 3).join(' | '));
+      await p.close();
     }
   } catch (e) {
     t('运行异常', false, e && e.stack);
@@ -411,6 +490,7 @@ class CDP {
     server.closeAllConnections();
     await sleep(200);
     try { fs.rmSync(profile, { recursive: true, force: true }); } catch (e) { /* 浏览器可能还在写 */ }
+    if (site) fs.rmSync(site, { recursive: true, force: true });
   }
 
   console.log(`\n真浏览器 E2E: ${pass} 通过, ${fail} 失败`);

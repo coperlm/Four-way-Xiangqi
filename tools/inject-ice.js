@@ -1,30 +1,27 @@
 /**
- * 生成 js/utils/ice-secrets.js —— 存放 TURN 凭据，**该文件不入库**（见 .gitignore）。
+ * 生成 js/net/turn.json —— TURN 中继的 ICE 服务器列表，**该文件不入库**（见 .gitignore）。
  * 运行: npm run inject:ice   （npm run serve / e2e 也会自动前置执行）
  *
- * 为什么要有这一步：GitHub Pages 是纯静态站，没有服务端，凭据必须在**构建/部署时**写进
- * 要发布的产物里；直接写进源码 = 提交到公开仓库。所以凭据放两处、源码只留空：
+ * GitHub Pages 是纯静态站，没有服务端，凭据只能在部署时写进产物。来源二选一：
  *   1) CI：GitHub Secret `CHESS4P_TURN_JSON`（值是 Metered 给的数组字面量，从 '[' 到 ']'）
  *   2) 本地：仓库根的 `Metered.txt`（Metered 控制台的 RTCConfiguration snippet 原样保存）
+ * 来源可以是 JSON，也可以是 JS 字面量（不带引号的键、单引号、尾逗号、注释）。这里只做解析
+ * （不 eval）并校验结构。来源非空但不合法 → 退出码 1；没有任何来源 → 写空列表。
  *
- * 来源可以是 JSON，也可以是 JS 字面量（不带引号的键、单引号、尾逗号、注释）。这里只做
- * 解析（不 eval），校验结构后用 JSON.stringify 写出。来源非空但不合法 → 退出码 1；
- * 没有任何来源 → 写空列表（避免把上一次残留的凭据发布出去）。
- *
- * ⚠️ 产物里的凭据仍然是**公开可下载**的（任何人都能查看网页 JS）——本脚本只保证
- *    "不提交进 git"，不代表"别人拿不到"。要真正保密需改用临时凭据（见 README）。
+ * 产物里的凭据任何访问者都能看到，长期不变的凭据被抄走后可以一直用来消耗中继流量。
+ * 同时配置 METERED_DOMAIN 与 METERED_SECRET_KEY 时，改为每次部署（至少每周一次）都新建一份会过期的凭据：
+ * 地址仍取自上面的来源，账号密钥只在部署机上使用，不进产物。
  */
 
 const fs = require('fs');
 const path = require('path');
 
 const ROOT = path.resolve(__dirname, '..');
-const OUT = path.join(ROOT, 'js/utils/ice-secrets.js');
+const OUT = path.join(ROOT, 'js/net/turn.json');
 const LOCAL_SRC = path.join(ROOT, 'Metered.txt');
 
-const HEADER = `// 由 tools/inject-ice.js 生成 —— 请勿手改、请勿提交（已在 .gitignore）。
-// 运行时读取 window.__CHESS4P_TURN__，为 TURN 中继的 ICE 服务器列表；空数组表示只用 STUN。
-`;
+// 有效期远长于更换间隔：仓库 60 天没有动静时 GitHub 会停掉定时任务，要留出发现并重新启用的时间
+const TTL_SECONDS = 30 * 24 * 3600;
 
 // 依次为：行注释、块注释、双引号串、单引号串、标识符、数字、其它单个字符
 const TOKEN = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\[\s\S]|[^"\\\n])*"|'(?:\\[\s\S]|[^'\\\n])*'|[A-Za-z_$][\w$]*|-?\d+(?:\.\d+)?|\S/g;
@@ -116,30 +113,63 @@ function readSource() {
 }
 
 function write(servers) {
-  fs.writeFileSync(OUT, `${HEADER}window.__CHESS4P_TURN__ = ${JSON.stringify(servers)};\n`);
+  fs.writeFileSync(OUT, JSON.stringify(servers) + '\n');
 }
 
-function main() {
+function fail(...lines) {
+  console.error('[inject-ice] ✗ ' + lines.join('\n  '));
+  process.exit(1);
+}
+
+const isTurn = server => [].concat(server.urls).some(u => /^turns?:/i.test(u));
+
+/** 向 Metered 新建一份会过期的凭据，套用到现有地址上（主机名随套餐和地区而定，不能自己拼） */
+async function rotate(servers, domain, secretKey) {
+  if (!/^[\w-]+\.metered\.live$/.test(domain)) fail('METERED_DOMAIN 应形如 yourapp.metered.live');
+  if (!servers.some(isTurn)) fail('更换凭据需要 CHESS4P_TURN_JSON 提供 turn 地址');
+  let res, body;
+  try {
+    res = await fetch(`https://${domain}/api/v1/turn/credential?secretKey=${encodeURIComponent(secretKey)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ expiryInSeconds: TTL_SECONDS, label: 'chess-4p' }),
+      signal: AbortSignal.timeout(30000)
+    });
+    body = await res.json();
+  } catch (e) {
+    fail('Metered 接口请求失败（线上仍是上一份凭据，可稍后重跑）');   // 不打印 e：地址里带着密钥
+  }
+  if (!res.ok || !body.username || !body.password) {
+    fail(`Metered 没有返回新凭据（HTTP ${res.status}${body.message ? '：' + body.message : ''}）`);
+  }
+  return servers.map(s => isTurn(s) ? { urls: s.urls, username: body.username, credential: body.password } : s);
+}
+
+async function main() {
+  const domain = (process.env.METERED_DOMAIN || '').trim();
+  const secretKey = (process.env.METERED_SECRET_KEY || '').trim();
+  if (!domain !== !secretKey) fail('METERED_DOMAIN 与 METERED_SECRET_KEY 需要同时配置');
   const source = readSource();
+  if (!source && domain) fail('更换凭据需要 CHESS4P_TURN_JSON 提供 turn 地址');
   if (!source) {
     write([]);
     console.log('[inject-ice] 未配置 TURN 凭据 → 写入空列表（仅用 STUN）。');
     return;
   }
 
-  const servers = toIceServers(parseArrayLiteral(source.text));
+  let servers = toIceServers(parseArrayLiteral(source.text));
   if (!servers) {
-    console.error(`[inject-ice] ✗ ${source.from} 不是合法的 ICE 服务器列表（内容未打印）。`);
-    console.error('  需要形如 [{ "urls": "turn:host:443", "username": "…", "credential": "…" }] 的数组。');
-    process.exit(1);
+    fail(`${source.from} 不是合法的 ICE 服务器列表（内容未打印）。`,
+      '需要形如 [{ "urls": "turn:host:443", "username": "…", "credential": "…" }] 的数组。');
   }
+  if (domain) servers = await rotate(servers, domain, secretKey);
 
   write(servers);
-  console.log(`[inject-ice] 已从 ${source.from} 注入 ${servers.length} 条 ICE 服务器 → js/utils/ice-secrets.js（未打印凭据）`);
-  if (!servers.some(s => [].concat(s.urls).some(u => /^turns?:/i.test(u)))) {
-    console.warn('[inject-ice] ⚠ 列表里没有 turn/turns 条目，跨运营商网络可能连不上。');
-  }
-  console.log('[inject-ice] 注意：该文件会被发布到网页，凭据对访问者可见（仅"未入库"，非"保密"）。');
+  console.log(`[inject-ice] 已从 ${source.from} 写入 ${servers.length} 条 ICE 服务器 → js/net/turn.json（未打印凭据）`);
+  if (!servers.some(isTurn)) console.warn('[inject-ice] ⚠ 列表里没有 turn/turns 条目，跨运营商网络可能连不上。');
+  console.log(domain
+    ? `[inject-ice] 凭据为本次新建，${TTL_SECONDS / 86400} 天后过期。`
+    : '[inject-ice] 注意：该文件随网页公开，且凭据长期有效；定期更换的配置方法见 README。');
 }
 
 main();

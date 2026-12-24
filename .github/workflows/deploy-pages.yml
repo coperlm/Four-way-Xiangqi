@@ -44,14 +44,22 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
+          cache: npm
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
-      # TURN 凭据不入库：部署时从 Secret 生成 js/utils/ice-secrets.js（缺失则仅用 STUN）
+      - run: npm ci --ignore-scripts
+      # TURN 凭据不入库：部署时生成 js/net/turn.json（缺失则仅用 STUN）
       - name: 注入 TURN 凭据
         env:
           CHESS4P_TURN_JSON: ${{ secrets.CHESS4P_TURN_JSON }}
+          METERED_DOMAIN: ${{ vars.METERED_DOMAIN }}
+          METERED_SECRET_KEY: ${{ secrets.METERED_SECRET_KEY }}
         run: node tools/inject-ice.js
-      # 只发布运行需要的文件（否则 test/、截图等整个仓库都被发布）
-      - name: 暂存站点产物
+      # 新凭据最多要 2 分钟才在 Metered 各节点生效，生效前不能换到线上
+      - name: 等新凭据生效
+        if: vars.METERED_DOMAIN != ''
+        run: sleep 120
+      # 合并压缩脚本，只发布运行需要的文件
+      - name: 构建站点产物
         run: node tools/stage-site.js
       - name: 上传静态站点
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1

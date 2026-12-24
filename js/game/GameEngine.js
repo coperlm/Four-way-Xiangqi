@@ -18,6 +18,8 @@ class GameEngine {
         this._timerId = null;
         this._resultTimer = null;
         this._ended = false;
+        this._historyList = null;     // “移动历史”面板里已有的行
+        this._trayHtml = '';
 
         this.bindEvents();
         this.updateUI();
@@ -335,7 +337,6 @@ class GameEngine {
         this.updateButtons();
         this.updateBoardEnabled();
         this.updateTurnTimer();
-        this.boardRenderer.refreshMarks();
     }
 
     /**
@@ -436,20 +437,42 @@ class GameEngine {
     updateMoveHistory() {
         const el = document.getElementById('moveHistory');
         if (!el) return;
-        const history = this.gameState.moveHistory;
-        const undoLog = this.gameState.undoLog;
-        if (!history.length && !undoLog.length) {
-            el.innerHTML = '<p class="text-gray-500 text-sm">暂无移动记录</p>';
-            return;
+        const { moveHistory: moves, undoLog: undos } = this.gameState;
+        const make = (tag, className, text) => {
+            const node = document.createElement(tag);
+            node.className = className;
+            node.textContent = text;
+            return node;
+        };
+        const line = (m, extra, prefix) => make('div', `text-sm ${extra}${Config.PLAYER_COLORS[m.player].color}`, prefix + Notation.format(m));
+
+        let list = this._historyList;
+        if (!list || list.empty.parentNode !== el) {   // 首次显示，或刚退出回放（回放借用同一个面板）
+            list = this._historyList = {
+                empty: make('p', 'text-gray-500 text-sm', '暂无移动记录'),
+                undoHead: make('div', 'move-subhead', '悔棋记录'),
+                rows: [], undoRows: [], lastUndo: undefined
+            };
+            el.replaceChildren(list.empty, list.undoHead);
         }
-        const line = (m, extra, prefix) => `<div class="text-sm ${extra}${Config.PLAYER_COLORS[m.player].color}">`
-            + `${prefix}${Utils.escapeHtml(Notation.format(m))}</div>`;
-        const parts = history.slice().reverse().map(m => line(m, '', ''));   // 最新在上
-        if (undoLog.length) {
-            parts.push('<div class="move-subhead">悔棋记录</div>');
-            parts.push(...undoLog.slice().reverse().map(m => line(m, 'move-line--undo ', '↩ ')));
+
+        // 走子记录只在末尾增减，因此只动变化的那几行（最新在上）
+        const rows = list.rows;
+        while (rows.length && rows[rows.length - 1].move !== moves[rows.length - 1]) rows.pop().node.remove();
+        for (const move of moves.slice(rows.length)) {
+            const node = line(move, '', '');
+            list.empty.after(node);
+            rows.push({ move, node });
         }
-        el.innerHTML = parts.join('');
+        const lastUndo = undos[undos.length - 1];
+        if (list.lastUndo !== lastUndo) {
+            list.lastUndo = lastUndo;
+            list.undoRows.forEach(node => node.remove());
+            list.undoRows = undos.map(m => line(m, 'move-line--undo ', '↩ ')).reverse();
+            list.undoHead.after(...list.undoRows);
+        }
+        list.undoHead.classList.toggle('hidden', !undos.length);
+        list.empty.classList.toggle('hidden', moves.length + undos.length > 0);
         el.scrollTop = 0;
     }
 
@@ -459,10 +482,11 @@ class GameEngine {
         if (!el) return;
         const byPlayer = [[], [], [], []];
         for (const m of this.gameState.moveHistory) if (m.captured) byPlayer[m.captured.player].push(m.captured.type);
-        el.innerHTML = byPlayer.map((types, p) => types.length
+        const html = byPlayer.map((types, p) => types.length
             ? `<div class="cap-row"><span class="cap-label">${Config.PLAYER_COLORS[p].name}被吃</span>`
               + types.map(t => `<span class="cap cap--${p}">${Config.PIECE_NAMES[p][t]}</span>`).join('') + '</div>'
             : '').join('');
+        if (html !== this._trayHtml) el.innerHTML = this._trayHtml = html;
     }
 
     handleKeyPress(e) {

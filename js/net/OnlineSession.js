@@ -13,8 +13,9 @@ const HOST_WAIT_MS = 12000;             // 加入后这么久没收到房主名�
 const RECORD_TTL_MS = 2 * 60 * 60 * 1000;          // 房间记录可续的时长
 const FINISHED_RECORD_TTL_MS = 10 * 60 * 1000;     // 终局后只为“刚刷新/误关页面”保留房间
 const TAKEOVER_CONFIRM_MS = 8000;       // 接任后这么久没有任何人认账：说明只是自己和房主断开了
-const CLOCK_TIMEOUT_MS = 3000;          // 取服务器时间最多等这么久
+const PREJOIN_TIMEOUT_MS = 3000;        // 进房前取服务器时间、中继凭据最多等这么久
 const TRYSTERO_SRC = 'vendor/trystero.nostr.iife.js';
+const TURN_SRC = 'js/net/turn.json';
 
 class OnlineSession {
     constructor(gameEngine) {
@@ -270,11 +271,20 @@ class OnlineSession {
         try {
             const sent = Date.now();
             const res = await fetch('./package.json', {
-                method: 'HEAD', cache: 'no-store', signal: AbortSignal.timeout(CLOCK_TIMEOUT_MS)
+                method: 'HEAD', cache: 'no-store', signal: AbortSignal.timeout(PREJOIN_TIMEOUT_MS)
             });
             const server = Date.parse(res.headers.get('date'));
             if (server) this._clockOffset = server + 500 - (sent + Date.now()) / 2;   // Date 头只精确到秒
         } catch (e) { /* 取不到就按本机时间，找不到房主时再提示检查 */ }
+    }
+
+    /** 中继凭据会定期更换，每次进房前都取最新的；取不到就沿用上一份 */
+    async _loadTurn() {
+        try {
+            const res = await fetch(TURN_SRC, { cache: 'no-cache', signal: AbortSignal.timeout(PREJOIN_TIMEOUT_MS) });
+            const servers = await res.json();
+            if (Array.isArray(servers)) Config.turnServers = servers;
+        } catch (e) { /* 没有中继时仍可尝试直连 */ }
     }
 
     _open(roomId, isHost, record) {
@@ -295,7 +305,7 @@ class OnlineSession {
         const waits = [];
         const loaded = typeof Trystero !== 'undefined';
         if (!loaded) waits.push(this._loadTrystero());
-        if (!loaded || Trystero.setClockOffset) waits.push(this._syncClock());
+        if (!loaded || Trystero.setClockOffset) waits.push(this._syncClock(), this._loadTurn());
         // 同一房间号须等旧连接退完：库会把尚未退出的旧 room 原样交回
         if (this._closing.has(roomId)) waits.push(this._closing.get(roomId));
         if (!waits.length) { connect(); return; }

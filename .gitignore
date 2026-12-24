@@ -5,4 +5,5 @@ tmp/
 *.keystore
 release.jks*
 Metered*.txt
+js/net/turn.json
 js/utils/ice-secrets.js

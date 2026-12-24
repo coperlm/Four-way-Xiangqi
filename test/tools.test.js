@@ -1,6 +1,6 @@
 /**
  * 构建脚本与版本号：inject-ice / stage-site 都在临时副本里跑，
- * 绝不触碰仓库里真实的 js/utils/ice-secrets.js、.site/。
+ * 绝不触碰仓库里真实的 js/net/turn.json、.site/。
  */
 const test = require('node:test');
 const assert = require('node:assert');
@@ -12,7 +12,7 @@ const vm = require('vm');
 
 const ROOT = path.join(__dirname, '..');
 const read = f => fs.readFileSync(path.join(ROOT, f), 'utf8');
-const SECRETS = 'js/utils/ice-secrets.js';
+const SECRETS = 'js/net/turn.json';
 
 function tempCopy(t, entries) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chess4p-tools-'));
@@ -25,24 +25,19 @@ function tempCopy(t, entries) {
 
 const run = (dir, script, env = {}) => spawnSync(process.execPath, [path.join(dir, script)], {
   encoding: 'utf8',
-  env: { ...process.env, CHESS4P_TURN_JSON: '', ...env }
+  env: { ...process.env, CHESS4P_TURN_JSON: '', METERED_DOMAIN: '', METERED_SECRET_KEY: '', ...env }
 });
 
 // ---- inject-ice ----
 
 function injectSetup(t) {
   const dir = tempCopy(t, ['tools/inject-ice.js']);
-  fs.mkdirSync(path.join(dir, 'js/utils'), { recursive: true });
+  fs.mkdirSync(path.join(dir, 'js/net'), { recursive: true });
   const out = path.join(dir, SECRETS);
   return {
     dir,
     out,
-    /** 执行生成的脚本，取它实际挂到 window 上的值 */
-    injected() {
-      const sandbox = { window: {} };
-      vm.runInNewContext(fs.readFileSync(out, 'utf8'), sandbox);
-      return JSON.parse(JSON.stringify(sandbox.window.__CHESS4P_TURN__));
-    }
+    injected: () => JSON.parse(fs.readFileSync(out, 'utf8'))
   };
 }
 
@@ -114,10 +109,50 @@ test('inject-ice：非空但不合法的来源 → 退出码 1，不产出坏 JS
 
 test('inject-ice：没有来源时写空列表，不把旧凭据带进发布产物', t => {
   const s = injectSetup(t);
-  fs.writeFileSync(s.out, 'window.__CHESS4P_TURN__ = [{urls:"turn:stale.example",username:"u",credential:"c"}];\n');
+  fs.writeFileSync(s.out, '[{"urls":"turn:stale.example","username":"u","credential":"c"}]\n');
   const res = run(s.dir, 'tools/inject-ice.js');
   assert.strictEqual(res.status, 0, res.stderr);
   assert.deepStrictEqual(s.injected(), []);
+});
+
+test('inject-ice：配置账号密钥后换成新建的限时凭据，密钥不进产物也不打印', t => {
+  const s = injectSetup(t);
+  const stub = path.join(s.dir, 'stub.cjs');
+  const rotate = (reply, env = {}) => {
+    fs.writeFileSync(stub, `globalThis.fetch = async (url, options) => {
+      require('fs').writeFileSync(${JSON.stringify(path.join(s.dir, 'call.json'))}, JSON.stringify({ url, body: JSON.parse(options.body) }));
+      ${reply}
+    };`);
+    return run(s.dir, 'tools/inject-ice.js', {
+      NODE_OPTIONS: `--require ${stub}`, CHESS4P_TURN_JSON: JSON.stringify(SERVERS),
+      METERED_DOMAIN: 'demo.metered.live', METERED_SECRET_KEY: 'account-key', ...env
+    });
+  };
+  const ok = `return { ok: true, status: 200, json: async () => ({ username: 'fresh', password: 'new-pass' }) };`;
+
+  let res = rotate(ok);
+  assert.strictEqual(res.status, 0, res.stderr);
+  assert.deepStrictEqual(s.injected(), [SERVERS[0], { urls: SERVERS[1].urls, username: 'fresh', credential: 'new-pass' }]);
+  const call = JSON.parse(fs.readFileSync(path.join(s.dir, 'call.json'), 'utf8'));
+  assert.strictEqual(call.url, 'https://demo.metered.live/api/v1/turn/credential?secretKey=account-key');
+  assert.ok(call.body.expiryInSeconds > 0);
+  assert.ok(!(res.stdout + res.stderr + fs.readFileSync(s.out, 'utf8')).includes('account-key'));
+
+  // 换不成就让部署失败（线上保留上一份），不能悄悄退回长期凭据
+  fs.rmSync(s.out);
+  const failures = {
+    接口拒绝: [`return { ok: false, status: 400, json: async () => ({ message: 'api not available under free plan' }) };`],
+    网络失败: [`throw new TypeError('failed ' + url);`],
+    只配了域名: [ok, { METERED_SECRET_KEY: '' }],
+    域名不对: [ok, { METERED_DOMAIN: 'evil.example' }],
+    没有地址模板: [ok, { CHESS4P_TURN_JSON: '' }]
+  };
+  for (const [name, args] of Object.entries(failures)) {
+    res = rotate(...args);
+    assert.strictEqual(res.status, 1, name);
+    assert.ok(!fs.existsSync(s.out), name);
+    assert.ok(!(res.stdout + res.stderr).includes('account-key'), name);
+  }
 });
 
 // ---- 版本号 ----
@@ -135,17 +170,35 @@ const RUNTIME = ['index.html', 'manifest.json', 'package.json', 'service-worker.
 
 function stagingCopy(t) {
   const dir = tempCopy(t, [...RUNTIME, 'tools']);
-  fs.writeFileSync(path.join(dir, SECRETS), 'window.__CHESS4P_TURN__ = [];\n');
+  fs.symlinkSync(path.join(ROOT, 'node_modules'), path.join(dir, 'node_modules'));
+  fs.writeFileSync(path.join(dir, SECRETS), '[]\n');
   return dir;
 }
 
-test('stage-site：index.html / manifest / PRECACHE 引用的文件齐全', t => {
+test('stage-site：脚本合并成一个文件，缓存标识跟内容走、不受中继凭据影响', t => {
   const dir = stagingCopy(t);
-  const res = run(dir, 'tools/stage-site.js');
-  assert.strictEqual(res.status, 0, res.stderr);
-  assert.ok(fs.existsSync(path.join(dir, '.site/index.html')));
+  const stage = () => {
+    const res = run(dir, 'tools/stage-site.js');
+    assert.strictEqual(res.status, 0, res.stderr);
+    const out = f => fs.readFileSync(path.join(dir, '.site', f), 'utf8');
+    return { out, build: out('service-worker.js').match(/const BUILD = "([^"]+)"/)[1] };
+  };
   const { version } = JSON.parse(read('package.json'));
-  assert.ok(fs.readFileSync(path.join(dir, '.site/service-worker.js'), 'utf8').includes(`CACHE_PREFIX + '${version}'`), '缓存名应带版本号');
+
+  const first = stage();
+  const html = first.out('index.html');
+  assert.deepStrictEqual([...html.matchAll(/<script[^>]*src="([^"]+)"/g)].map(m => m[1]), ['js/app.js', 'js/boot.js']);
+  assert.ok(html.includes(`<span id="appVersion">v${version}</span>`));
+  assert.ok(first.build.startsWith(version + '-'));
+  new vm.Script(first.out('js/app.js'));
+  assert.ok(!fs.existsSync(path.join(dir, '.site/js/main.js')), '合并后不再发布单个源文件');
+
+  // 只更换凭据不应让所有人收到“有新版本”
+  fs.writeFileSync(path.join(dir, SECRETS), '[{"urls":"turn:a.example","username":"u","credential":"c"}]\n');
+  assert.strictEqual(stage().build, first.build);
+  // 忘了改版本号也必须能更新到用户手里
+  fs.appendFileSync(path.join(dir, 'js/main.js'), '\nwindow.changed = 1;\n');
+  assert.notStrictEqual(stage().build, first.build);
 });
 
 // ---- vendor 快照 ----

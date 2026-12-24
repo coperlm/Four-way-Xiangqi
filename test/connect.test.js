@@ -11,9 +11,6 @@ run('联机加入阶段测试', async () => {
   t('iceServers 非空且每项有 urls', ice.length > 0 && ice.every(s => s.urls));
   t('含国内 STUN', ice.some(s => String(s.urls).includes('stun.qq.com')));
   t('默认未配置 TURN', Config.hasTurnServer() === false);
-  window.__CHESS4P_TURN__ = [{ urls: 'turn:relay.example:443', username: 'u', credential: 'c' }];
-  t('注入的 TURN 被合并识别', Config.iceServers().some(s => String(s.urls).includes('relay.example')) && Config.hasTurnServer());
-  delete window.__CHESS4P_TURN__;
 
   const host = client();
   host.session.create();
