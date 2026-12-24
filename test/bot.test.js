@@ -493,6 +493,26 @@ run('电脑棋手测试', async () => {
     await leaveAll([...all, other, back, h]);
   }
 
+  // ===== 离开的人自己就叫“电脑3”：之后补电脑仍要分得到名字，否则名册作废 =====
+  {
+    const { host, guests: [guest], code, all } = await table(2, { start: false, settings: TEAM });
+    guest.session.rename('电脑3');
+    host.session.fillBots();
+    host.session.startMatch();
+    await settle();
+    guest.session.leave();
+    await settle();
+    host.session.requestResign();
+    await settle();
+    host.session.fillBots();
+    t('补上的电脑都有名字', host.session.seatList().every(s => typeof s.name === 'string'), host.session.seatList().map(s => s.name).join());
+    const viewer = client('name-viewer');
+    viewer.session.join(code);
+    await settle(20);
+    t('后来的人收得到名册', !!viewer.session.roster && viewer.session.seatList().length === host.session.seatList().length);
+    await leaveAll([...all, viewer]);
+  }
+
   // ===== 有人求和时对手离开：代下的电脑没表过态，不能就这样和了 =====
   {
     const { host, guests: [guest], all } = await table(2);

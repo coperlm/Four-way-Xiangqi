@@ -1432,7 +1432,7 @@ class OnlineSession {
         if (!this.canEditBots()) return;
         const bot = this.fillLevel();
         for (let n = this._lineup().length; n < 4; n++) {
-            const name = ['电脑1', '电脑2', '电脑3'].find(x => !this.participants.some(p => p.bot && p.name === x));
+            const name = ['电脑1', '电脑2', '电脑3'].find(x => !this.participants.some(p => p.bot && !p.away && p.name === x));
             // 座位键随机：没有对应的私钥，谁也冒充不了
             this.participants.push({ key: Net.Protocol.randomId(24, '0123456789abcdef'), id: null, name, colors: [], bot });
         }
