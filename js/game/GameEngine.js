@@ -195,13 +195,13 @@ class GameEngine {
         if (window.sound) window.sound.play(fx.captured ? 'capture' : 'move');
     }
 
-    /** 一步棋的全部事件合成一个横幅：标题取第一件（出局排在将军前），其余写进小字，不互相覆盖 */
+    /** 一步棋的全部事件合成一个横幅：标题和颜色取第一件（出局排在将军前），其余写进小字，不互相覆盖 */
     announce(events) {
         const banners = {
-            captured: ['将帅被吃', 'danger', ' 出局'],
-            checkmate: ['将死', 'danger', ' 无路可走'],
-            stalemate: ['困毙', 'info', ' 无子可动'],
-            check: ['将军', 'check', '被将军']
+            captured: ['将帅被吃', ' 出局'],
+            checkmate: ['将死', ' 无路可走'],
+            stalemate: ['困毙', ' 无子可动'],
+            check: ['将军', '被将军']
         };
         let first = null;
         const lines = [];
@@ -213,11 +213,11 @@ class GameEngine {
                 Utils.showMessage(`${name}${event.reason === 'kicked' ? '被房主移出' : '认输'}！`, 'warning');
                 continue;
             }
-            first = first || banner;
-            lines.push(name + banner[2]);
+            first = first || [banner[0], event.player];
+            lines.push(name + banner[1]);
             if (event.type === 'check' && window.sound) window.sound.play('check');
         }
-        if (first) Utils.showBanner(first[0], first[1], lines.join(' · '));
+        if (first) Utils.showBanner(...first, lines.join(' · '));
     }
 
     /** 本地对局存档：进行中保存，终局清除 */

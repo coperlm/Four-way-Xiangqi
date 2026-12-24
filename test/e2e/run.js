@@ -267,6 +267,11 @@ class CDP {
       await p.move(0, 1, 0, 0);
       t('[吃将] 出局方棋子从画面消失', await p.wait('document.querySelectorAll("#chessBoard .chess-piece[data-player=\\"3\\"]").length === 0'));
       t('[吃将] 有横幅', /将帅被吃/.test(await p.eval('document.getElementById("eventBannerText").textContent')));
+      t('[横幅] 和当事一方的棋子同色', await p.eval(`[3, 0, 1, 2].every(c => {
+        if (c !== 3) Utils.showBanner('将军', c, '');
+        const look = el => { const s = getComputedStyle(el); return s.color + s.backgroundImage; };
+        return look(document.querySelector('#eventBanner .disc')) === look(document.querySelector('.seat__badge[data-player="' + c + '"]'));
+      })`));
 
       // 回放：恶意文件拒收；复制/粘贴往返
       const evil = await p.eval(`(() => { const body = btoa(JSON.stringify({v:1,r:{},moves:[['<img src=x onerror="window.__pwned=1">',0,0,0]],elim:[],rem:[]}));

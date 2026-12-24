@@ -108,10 +108,10 @@ class Utils {
     /**
      * 棋盘中央的醒目事件横幅（圆环 + 文字）：将军 / 困毙 / 将死 / 将帅被吃。
      * @param {string} headline 圆环内的大字（如「困毙」「将军」）
-     * @param {string} type 'check' | 'danger' | 'info'
+     * @param {number} player 被将军或出局的一方：圆环用它的棋子配色
      * @param {string} sub 圆环下方的小字（如「黑方 无子可动」）
      */
-    static showBanner(headline, type = 'check', sub = '') {
+    static showBanner(headline, player, sub = '') {
         if (typeof document === 'undefined') return;
         const el = document.getElementById('eventBanner');
         if (!el) return;
@@ -119,7 +119,7 @@ class Utils {
         const subEl = document.getElementById('eventBannerSub');
         if (txt) txt.textContent = headline || '';
         if (subEl) subEl.textContent = sub || '';
-        el.dataset.type = type;
+        el.querySelector('.disc').dataset.player = player;
         el.toggleAttribute('data-long', headline.length > 2);   // 四个字排成两行，像一方印章
         // 先移除再强制重排，保证每次都能重播入场动画
         el.classList.remove('event-banner--show', 'event-banner--out');

@@ -234,15 +234,13 @@ html[data-theme="dark"] .chess-cell:is(.premove-from, .premove-to){ outline-colo
     font:400 calc(var(--cell) * .5)/1 var(--kai); color:#3b2a17; background:rgba(255,248,232,.6); box-shadow:0 0 0 2px var(--hint); }
 }
 
-/* ===================== 事件横幅（将军 / 困毙 / 将死） ===================== */
-.event-banner{ --c:#b3261b; position:absolute; inset:0; display:none; flex-direction:column; align-items:center; justify-content:center; gap:.5rem; pointer-events:none; z-index:40; }
+/* ===================== 事件横幅（将军 / 困毙 / 将死）：一枚放大的棋子，用当事一方的配色 ===================== */
+.event-banner{ position:absolute; inset:0; display:none; flex-direction:column; align-items:center; justify-content:center; gap:.5rem; pointer-events:none; z-index:40; }
 .event-banner--show{ display:flex; }
-.event-banner[data-type="info"]{ --c:#3a4a9c; }
-.event-banner__ring{ width:clamp(104px, 34%, 230px); aspect-ratio:1; display:flex; align-items:center; justify-content:center; border-radius:50%;
-  color:var(--c); background:radial-gradient(circle at 40% 30%, #fffaf0, #f3dfb8); border:4px solid var(--c); outline:1.5px solid var(--c); outline-offset:-11px;
-  box-shadow:0 12px 34px rgba(40,18,2,.5); animation:pop .32s cubic-bezier(.2,1.4,.4,1) both; }
-.event-banner__text{ font:400 clamp(24px, 6.4vmin, 54px)/1 var(--kai); -webkit-text-stroke:.02em currentColor; white-space:nowrap; }
-.event-banner[data-long] .event-banner__text{ width:2em; font-size:clamp(24px, 5.6vmin, 50px); line-height:1.12; white-space:normal; text-align:center; }
+.event-banner__ring{ width:clamp(104px, 34%, 230px); font-size:clamp(24px, 6.4vmin, 54px); box-shadow:0 12px 34px rgba(40,18,2,.5); animation:pop .32s cubic-bezier(.2,1.4,.4,1) both; }
+.event-banner[data-long] .event-banner__ring{ font-size:clamp(24px, 5.6vmin, 50px); }
+.event-banner__text{ white-space:nowrap; }
+.event-banner[data-long] .event-banner__text{ width:2em; line-height:1.12; white-space:normal; text-align:center; }
 .event-banner__sub{ padding:.2rem .8rem; border-radius:99px; background:rgba(38,22,8,.82); color:#fff3da; font-size:.875rem; font-weight:600; }
 .event-banner__sub:empty{ display:none; }
 .event-banner--out{ opacity:0; transition:opacity .3s; }
