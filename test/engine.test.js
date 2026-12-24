@@ -7,7 +7,7 @@ const { GameState, client, advance, settle, t, run, setup } = S;
 
 const captures = [];
 const banners = [];
-Utils.showBanner = (head, type, sub) => banners.push(head + '|' + sub);
+Utils.showBanner = (head, player, sub) => banners.push([head, sub, player].join('|'));
 let answer = true;
 const asked = [];
 Utils.confirmModal = msg => { asked.push(msg); return Promise.resolve(answer); };
@@ -47,7 +47,20 @@ run('引擎结算测试', async () => {
     ], 0);
     banners.length = 0;
     c.engine.perform({ type: 'move', from: [0, 1], to: [0, 0] });
-    t('[横幅] 出局与将军都看得到', banners.length === 1 && /^将帅被吃\|黑方 出局.*绿方被将军/.test(banners[0]), JSON.stringify(banners));
+    t('[横幅] 出局与将军都看得到', banners.length === 1 && /^将帅被吃\|黑方 出局.*绿方被将军\|3$/.test(banners[0]), JSON.stringify(banners));
+  }
+
+  // ===== 将军横幅用被将军一方的颜色，不是走子一方的 =====
+  {
+    const kings = [['king', 0, 0, 9], ['king', 1, 9, 0], ['king', 2, 9, 9], ['king', 3, 0, 0]];
+    for (const [by, victim] of [[0, 2], [2, 1], [1, 3], [3, 0]]) {
+      const c = client(), name = Config.PLAYER_COLORS[victim].name;
+      c.engine.newGame();
+      setup(c.gs, [...kings, ['rook', by, 3, 5]], by);
+      banners.length = 0;
+      c.engine.perform({ type: 'move', from: [3, 5], to: [3, kings[victim][3]] });
+      t(`[横幅] ${name}被将军，显示${name}的颜色`, banners.join() === `将军|${name}被将军|${victim}`, JSON.stringify(banners));
+    }
   }
 
   // ===== 悔棋不能跨过出局 =====
