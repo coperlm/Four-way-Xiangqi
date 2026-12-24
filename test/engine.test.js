@@ -108,6 +108,11 @@ run('引擎结算测试', async () => {
     const copy = new GameState();
     copy.load(c.gs.serialize());
     t('[存档] 悔棋记录有上限', copy.undoLog.length === 500, String(copy.undoLog.length));
+
+    c.gs.movePiece(0, 6, 0, 5);
+    c.gs.moveHistory = Array(10001).fill(c.gs.moveHistory[0]);
+    copy.load(c.gs.serialize());
+    t('[存档] 超长对局仍能读回', copy.moveHistory.length === 10001, String(copy.moveHistory.length));
   }
 
   // ===== 选着子时认输/和棋结束：选中状态清空 =====

@@ -42,6 +42,7 @@ const SAMPLE = [
 ].join('\n');
 
 (async () => {
+  process.exitCode = 1;   // 某个 await 永远不返回时 Node 会直接退出：默认按失败算
   const rp = new Replay({});
   global.sha256Hex = require(path.join(ROOT, 'js/utils/sha256.js'));
   const data = rp.parse(SAMPLE);
@@ -177,4 +178,5 @@ const SAMPLE = [
   console.log(`\n回放测试: ${pass} 通过, ${fail} 失败`);
   if (fail) { console.log('\n失败项:'); failures.forEach(f => console.log('  ✗ ' + f)); process.exit(1); }
   console.log('✅ 全部通过');
+  process.exitCode = 0;
 })();

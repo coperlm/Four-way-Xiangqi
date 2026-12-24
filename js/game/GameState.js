@@ -389,7 +389,7 @@ class GameState {
         const types = Object.values(Config.PIECE_TYPES);
         const facing = f => f === 0 || f === 'up' || f === 'down' || f === 'left' || f === 'right';
         const team = t => t === 'TEAM1' || t === 'TEAM2';
-        const list = (v, what) => { need(Array.isArray(v) && v.length <= 10000, what); return v; };
+        const list = (v, what, max = 10000) => { need(Array.isArray(v) && v.length <= max, what); return v; };
         const colors = (v, what) => list(v, what).map(c => { need(color(c), what); return c; });
 
         need(data && typeof data === 'object', 'data');
@@ -407,7 +407,8 @@ class GameState {
             board[x][y] = new ChessPiece(type, player, x, y, face || null);
             pieceCounts[player]++;
         }
-        const moves = list(data.moves, 'moves').map(([player, type, fx, fy, tx, ty, turn, cp, ct, cf]) => {
+        // 走子记录没有上限（悔棋和回放都要完整历史），放宽到远超实际对局的手数
+        const moves = list(data.moves, 'moves', 100000).map(([player, type, fx, fy, tx, ty, turn, cp, ct, cf]) => {
             need(color(player) && types.includes(type) && Utils.isValidPosition(fx, fy) && Utils.isValidPosition(tx, ty) && count(turn), 'move');
             if (cp !== -1) need(color(cp) && types.includes(ct) && facing(cf), 'captured');
             return {
