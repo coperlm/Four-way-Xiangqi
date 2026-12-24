@@ -44,9 +44,9 @@ class ChessGameApp {
             
             // 顶部版本号：发布版已由 stage-site 写进页面，直接跑源码时才读 package.json
             const version = document.getElementById('appVersion');
-            if (!version.textContent) {
-                fetch('./package.json').then(r => r.json()).then(p => { version.textContent = 'v' + p.version; }).catch(() => {});
-            }
+            const showVersion = text => { version.textContent = document.getElementById('settingsVersion').textContent = text; };
+            if (version.textContent) showVersion(version.textContent);
+            else fetch('./package.json').then(r => r.json()).then(p => showVersion('v' + p.version)).catch(() => {});
             
             // 标记为已初始化
             this.isInitialized = true;

@@ -14,6 +14,8 @@ const RECORD_TTL_MS = 2 * 60 * 60 * 1000;          // 房间记录可续的时�
 const FINISHED_RECORD_TTL_MS = 10 * 60 * 1000;     // 终局后只为“刚刷新/误关页面”保留房间
 const TAKEOVER_CONFIRM_MS = 8000;       // 接任后这么久没有任何人认账：说明只是自己和房主断开了
 const PREJOIN_TIMEOUT_MS = 3000;        // 进房前取服务器时间、中继凭据最多等这么久
+const IDLE_DISCONNECT_MS = 10 * 60 * 1000;   // 终局后这么久没人操作就断开：中继流量主要花在保持连接上
+const SUSPENDED_TEXT = `对局结束后 ${IDLE_DISCONNECT_MS / 60000} 分钟没有操作，已断开连接以节省流量。点「重新连接」回到房间。`;
 const TRYSTERO_SRC = 'vendor/trystero.nostr.iife.js';
 const TURN_SRC = 'js/net/turn.json';
 
@@ -77,7 +79,11 @@ class OnlineSession {
         this._resyncPending = false;
         this._joinIssue = null;       // null | 'no-host' | 'connect-failed' | 'host-mismatch'
         this._joinFailed = false;     // 找到过对方但没连上（联机库会自动重试）
+        this.suspended = null;        // 因久无操作而断开时的房间记录，凭它连回
     }
+
+    /** 在房间里（含因久无操作而暂时断开） */
+    get inRoom() { return this.active || !!this.suspended; }
 
     init() {
         this.view.init();
@@ -128,6 +134,10 @@ class OnlineSession {
                 return;
             }
         }
+        this._writeRecord(this._makeRecord());
+    }
+
+    _makeRecord() {
         const gs = this.gameEngine.gameState;
         const record = {
             roomId: this.roomId, isHost: this.isHost, name: this.name,
@@ -146,7 +156,7 @@ class OnlineSession {
                 elapsed: this.gameEngine.turnElapsed()
             });
         }
-        this._writeRecord(record);
+        return record;
     }
 
     _writeRecord(record) {
@@ -240,8 +250,36 @@ class OnlineSession {
     }
 
     retryConnect() {
-        if (!this.active || this.isHost) return;
-        this._rejoin();
+        const record = this.suspended;
+        if (record) this._open(record.roomId, record.isHost, record);
+        else if (this.active && !this.isHost) this._rejoin();
+    }
+
+    // ================= 终局后久无操作：断开 =================
+    /** 只在终局后计时；名册变动不算操作，否则各端会轮流把计时拖长 */
+    _watchIdle() {
+        const finished = this.started && this.gameEngine.gameState.gamePhase === 'finished';
+        if (finished === !!this._idleTimer) return;
+        clearTimeout(this._idleTimer);
+        this._idleTimer = finished ? setTimeout(() => this._suspend(), IDLE_DISCONNECT_MS) : null;
+    }
+
+    /** 有人操作（点击、按键、聊天）：重新计时 */
+    touch() {
+        if (!this._idleTimer) return;
+        clearTimeout(this._idleTimer);
+        this._idleTimer = null;
+        this._watchIdle();
+    }
+
+    /** 断开连接，但保留座位、房间记录和画面上的终局局面 */
+    _suspend() {
+        const record = this._makeRecord();
+        this._writeRecord(record);
+        this._close(this._teardown(), record.roomId);
+        this.suspended = record;
+        this._refresh();
+        this.view.setStatus(SUSPENDED_TEXT);
     }
 
     /** 以玩家身份重新进当前房间，沿用对房主的认定 */
@@ -455,6 +493,8 @@ class OnlineSession {
     _teardown() {
         const room = this.room;
         clearTimeout(this._takeoverTimer);
+        clearTimeout(this._idleTimer);
+        this._idleTimer = null;
         this._clearFailoverTimer();
         this._clearOfflineTimer();
         this._clearHostWait();
@@ -608,7 +648,7 @@ class OnlineSession {
     }
 
     lobbyHint() {
-        if (!this.active) return { text: '' };
+        if (!this.active) return { text: this.suspended ? SUSPENDED_TEXT : '' };
         if (!this.isHost && !this.roster) {
             if (!this._joinIssue) return { text: `${this._joinFailed ? '连接不顺，正在自动重试…' : '正在连接房主…'}（房间号 ${this.roomId}）` };
             if (this._joinIssue === 'host-mismatch') return { text: this._joinIssueText(), error: true };
@@ -621,6 +661,7 @@ class OnlineSession {
 
     _refreshStatus() {
         if (!this.active) return;
+        this._watchIdle();   // 局面每次变化都会走到这里
         const issue = this._joinIssueText();
         if (issue && !this.started) { this.view.setStatus(issue, 'error'); return; }
         const gs = this.gameEngine.gameState;
@@ -1309,6 +1350,7 @@ class OnlineSession {
     _onChat(d, peerId) {
         const text = Net.Protocol.clean(d.text, Net.Protocol.MAX_CHAT);
         if (!text) return;
+        this.touch();
         const key = this._proven.get(peerId);
         const seat = this.seatList().find(s => s.key === key);
         this.view.appendChat({
@@ -1322,5 +1364,5 @@ class OnlineSession {
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = OnlineSession;
     // 供测试引用实际时限
-    Object.assign(module.exports, { OFFLINE_SKIP_MS, HOST_WAIT_MS, ONLINE_FAILOVER_MS, ONLINE_FAILOVER_STEP_MS });
+    Object.assign(module.exports, { OFFLINE_SKIP_MS, HOST_WAIT_MS, ONLINE_FAILOVER_MS, ONLINE_FAILOVER_STEP_MS, IDLE_DISCONNECT_MS });
 }

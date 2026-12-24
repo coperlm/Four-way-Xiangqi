@@ -199,6 +199,7 @@ class CDP {
     {
       const p = await newPage();
       t('[本地] 首屏不下载联机库', (await p.eval('typeof Trystero')) === 'undefined');
+      t('[设置] 显示当前版本', await p.wait('document.getElementById("settingsVersion").textContent === "v" + ' + J(require('../../package.json').version)));
       const jump = await boardJump(p);
       t('[加载] 桌面：棋盘出现时页面不跳动', jump < 1, jump);
       await startLocal(p);
@@ -484,6 +485,19 @@ class CDP {
           await sleep(100);
         }
         t('[联机] 结算时换了房主，新房主能再开一局', ready);
+
+        // 终局后久无操作断开：结算窗口和房间窗口都能连回，房主与座位不变
+        const label = p => p.eval('document.getElementById("resultAgainBtn").getClientRects().length ? document.getElementById("resultAgainBtn").textContent.trim() : ""');
+        const hostFlags = async () => (await Promise.all(left.map(g => g.eval('window.onlineSession.isHost')))).join();
+        const wasHost = await hostFlags();
+        for (const g of left) await g.eval('window.onlineSession._suspend()');
+        t('[断开] 各端都提示重新连接', (await Promise.all(left.map(label))).every(s => s === '重新连接'), await label(left[0]));
+        await left[0].click('#resultAgainBtn');
+        await left[1].eval('document.getElementById("resultModal").classList.add("hidden")');
+        await left[1].click('#setupOpenBtn');
+        await left[1].click('#onlineRetryBtn');
+        const back = await Promise.all(left.map(g => g.wait('window.onlineSession.active && window.onlineSession.seatList().filter(s => s.online).length === 2')));
+        t('[断开] 点一下连回，房主不变、局面一致', back.every(Boolean) && (await hostFlags()) === wasHost && await converge(left), `${back} ${wasHost} -> ${await hostFlags()}`);
       }
       for (const p of rest) t('[联机] 无页面报错', p.errors.length === 0, p.errors.slice(0, 3).join(' | '));
     }

@@ -327,13 +327,17 @@ class GameEngine {
         if (window.gameInterface) window.gameInterface.openModal('resultModal');
     }
 
-    /** 只有房主能开下一局；结算窗口开着时房主可能换人，所以随界面刷新 */
+    /** 只有房主能开下一局；结算窗口开着时房主可能换人、连接可能因久无操作断开，所以随界面刷新 */
     updateResultActions() {
         const again = document.getElementById('resultAgainBtn');
         if (!again) return;
         const waiting = this.online && !this.session.isHost;
+        const suspended = !!(this.session && this.session.suspended);
         again.classList.toggle('hidden', waiting);
-        document.getElementById('resultWaiting').classList.toggle('hidden', !waiting);
+        again.querySelector('span').textContent = suspended ? '重新连接' : '再来一局';
+        const note = document.getElementById('resultWaiting');
+        note.textContent = suspended ? '太久没有操作，已断开连接以节省流量' : '等房主开下一局';
+        note.classList.toggle('hidden', !waiting && !suspended);
     }
 
     getGameDuration() {

@@ -4,7 +4,7 @@
  */
 const S = require('./_sim');
 const { client, table, leaveAll, reload, kill, advance, settle, t, run, sig, setup, quietMove, legalMoves, net, store, Protocol } = S;
-const { ONLINE_FAILOVER_MS, ONLINE_FAILOVER_STEP_MS, OFFLINE_SKIP_MS } = S.OnlineSession;
+const { ONLINE_FAILOVER_MS, ONLINE_FAILOVER_STEP_MS, OFFLINE_SKIP_MS, IDLE_DISCONNECT_MS } = S.OnlineSession;
 
 const confirms = [];
 Utils.confirmModal = msg => { confirms.push(msg); return Promise.resolve(true); };
@@ -589,6 +589,47 @@ run('联机协议测试', async () => {
     t('只有在场玩家能点悔棋/认输/求和', enabled(host) === 3 && enabled(out) === 0 && enabled(watcher) === 0,
       [host, out, watcher].map(enabled).join());
     await leaveAll([...all, watcher]);
+  }
+
+  // ===== 终局后久无操作自动断开，点「重新连接」回到原座位 =====
+  {
+    const IDLE = IDLE_DISCONNECT_MS;
+    const { host, guests: [guest], all } = await table(2);
+    await play(all);
+    await advance(IDLE * 2);
+    t('对局进行中不会因久无操作断开', all.every(c => c.session.active));
+
+    guest.session.requestResign();
+    await settle();
+    await advance(IDLE - 1000);
+    guest.session.sendChat('再来一局？');
+    guest.session.touch();   // 界面上的点击
+    await settle();
+    await advance(IDLE - 1000);
+    t('有人聊天或点击就重新计时', all.every(c => c.session.active));
+    const seats = () => JSON.stringify(host.session.seatList().map(s => [s.key, s.colors, s.online]));
+    const before = seats(), board = sig(host);
+    await advance(2000);
+    t('终局后久无操作：各端都断开，终局局面还在', all.every(c => !c.session.active && c.session.suspended && c.session.inRoom)
+      && sig(host) === board && sig(guest) === board);
+
+    guest.session.retryConnect();   // 谁先回来都行
+    await settle();
+    host.session.retryConnect();
+    await settle(20);
+    t('重新连接后座位和局面不变', host.session.isHost && !guest.session.isHost && seats() === before && synced(all), seats());
+    host.session.startMatch();
+    await settle();
+    t('连回后可以直接开下一局', all.every(c => c.gs.gamePhase === 'playing' && c.session.myColors.length === 2));
+    await advance(IDLE + 1000);
+    t('开了新局就不再计时', all.every(c => c.session.active));
+
+    guest.session.requestResign();
+    await settle();
+    await advance(IDLE + 1000);
+    await guest.session.leave();
+    t('断开后也能离开房间', !guest.session.inRoom && !store.has('room_' + guest.name) && guest.gs.gamePhase === 'ready');
+    await leaveAll(all);
   }
 
   // ===== 时钟校正：每次进房都重新取，取不到就不沿用旧的偏移 =====

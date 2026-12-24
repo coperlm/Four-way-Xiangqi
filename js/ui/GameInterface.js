@@ -175,22 +175,23 @@ class GameInterface {
     openSetup() {
         this.openModal('setupModal');
         if (window.onlineSession && window.onlineSession._syncSettingsUI) window.onlineSession._syncSettingsUI();
-        const online = window.onlineSession && window.onlineSession.active;
+        const online = window.onlineSession && window.onlineSession.inRoom;
         this._setSetupMode(online ? 'online' : this.setupMode || null);
     }
     
     /** 进出房间时切换界面：主页面的联机卡片与聊天、开局窗口变成房间窗口 */
     updateOnlinePanel() {
         const active = !!(window.onlineSession && window.onlineSession.active);
+        const inRoom = !!(window.onlineSession && window.onlineSession.inRoom);
         const show = (id, on) => { const el = document.getElementById(id); if (el) el.classList.toggle('hidden', !on); };
         const text = (id, value) => { const el = document.getElementById(id); if (el) el.textContent = value; };
-        show('onlineInfoPanel', active);
+        show('onlineInfoPanel', inRoom);
         show('chatOpenBtn', active);
-        show('setupModes', !active);
+        show('setupModes', !inRoom);
         // 联机的规则在进房后由房主选，建房前不用管
         show('setupRulesGroup', active || this.setupMode === 'local');
-        text('setupTitle', active ? '房间' : '开始对局');
-        text('setupOpenLabel', active ? '房间' : '新游戏');
+        text('setupTitle', inRoom ? '房间' : '开始对局');
+        text('setupOpenLabel', inRoom ? '房间' : '新游戏');
     }
     closeSetup() { this.closeModalById('setupModal'); }
     openReplay() {
@@ -224,7 +225,7 @@ class GameInterface {
 
     async startLocal() {
         const os = window.onlineSession;
-        if (os && os.active) await os.leave();
+        if (os && os.inRoom) await os.leave();
         if (os && os._readSettingsFromUI) os._readSettingsFromUI();
         this._setSetupMode('local');
         this.configured = true;
@@ -236,7 +237,8 @@ class GameInterface {
     playAgain() {
         this.closeModalById('resultModal');
         const os = window.onlineSession;
-        if (os && os.active && !os.canStart()) this.openSetup();
+        if (os && os.suspended) os.retryConnect();
+        else if (os && os.active && !os.canStart()) this.openSetup();
         else this.gameEngine.startNewGame();
     }
 }

@@ -1,6 +1,6 @@
 {
   "name": "four-player-chess",
-  "version": "2.5.1",
+  "version": "2.5.2",
   "description": "四人象棋（本地 / 联机）",
   "private": true,
   "engines": {
