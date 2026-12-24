@@ -21,7 +21,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const listen = server => new Promise(r => server.listen(0, '127.0.0.1', () => r(server.address().port)));
 
 (async () => {
-  const app = createServer();
+  const app = createServer(process.env.SITE_ROOT && path.resolve(process.env.SITE_ROOT));
   const relay = createRelay();
   const BASE = `http://127.0.0.1:${await listen(app)}/`;
   const relayUrl = `ws://127.0.0.1:${await listen(relay)}`;
@@ -183,7 +183,7 @@ const listen = server => new Promise(r => server.listen(0, '127.0.0.1', () => r(
       const other = rest.find(p => p !== newHost);
       t('[P2P] 另一端认新房主', await other.wait('window.onlineSession.seatList().filter(s => !s.online).length === 1', 20000) && await converge(rest));
     }
-    for (const p of [a, b]) t('[P2P] 无页面报错', p.errors.filter(e => !/ice-secrets/.test(e)).length === 0, p.errors.slice(0, 3).join(' | '));
+    for (const p of [a, b]) t('[P2P] 无页面报错', p.errors.length === 0, p.errors.slice(0, 3).join(' | '));
   } catch (e) {
     t('运行异常', false, e && e.stack);
   } finally {

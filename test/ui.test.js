@@ -200,24 +200,26 @@ test('存档提示：点“取消”才删除，点“确定”恢复', async ()
 });
 
 // ---------- Service Worker ----------
+const { renderWorker } = require('../tools/stage-site.js');
 const ORIGIN = 'https://example.github.io';
 const SCOPE = `${ORIGIN}/game/`;
+const FILES = ['./', 'js/app.js', 'styles/style.css'];
+const TURN = 'js/net/turn.json';
 
-function worker() {
+/** @param {{build?:string|null, stores?:Map}} [options] build 为 null 时跑未经构建的源码；stores 用来模拟升级 */
+function worker({ build = 'b1', stores = new Map() } = {}) {
     const abs = u => new URL(typeof u === 'string' ? u : u.url, SCOPE).href;
-    const stores = new Map();
-    const net = { online: true, missing: new Set() };
-    const respond = url => {
+    const net = { online: true, missing: new Set(), requests: [] };
+    const fetch = async req => {
+        const url = abs(req);
+        net.requests.push(url);
+        if (!net.online) throw new TypeError('offline');
         const res = {
-            url, type: 'basic', status: net.missing.has(url) ? 404 : 200,
+            url, build, type: 'basic', status: net.missing.has(url) ? 404 : 200,
             get ok() { return this.status === 200; },
             clone() { return { ...this, ok: this.ok }; }
         };
         return res;
-    };
-    const fetch = async req => {
-        if (!net.online) throw new TypeError('offline');
-        return respond(abs(req));
     };
     const open = async name => {
         if (!stores.has(name)) stores.set(name, new Map());
@@ -239,88 +241,99 @@ function worker() {
             match: async req => store.get(abs(req))
         };
     };
-    const caches = {
-        open,
-        keys: async () => [...stores.keys()],
-        delete: async name => stores.delete(name)
-    };
+    const caches = { open, keys: async () => [...stores.keys()], delete: async name => stores.delete(name) };
     const handlers = {};
+    const state = { skipped: false };
     const self = {
-        location: { origin: ORIGIN },
+        location: { origin: ORIGIN, href: SCOPE + 'service-worker.js' },
         addEventListener: (type, fn) => { handlers[type] = fn; },
-        skipWaiting: async () => {},
+        skipWaiting: async () => { state.skipped = true; },
         clients: { claim: async () => {} }
     };
     class Request { constructor(url) { this.url = abs(url); this.method = 'GET'; this.mode = 'cors'; } }
-    const ctx = vm.createContext({ self, caches, fetch, Request, Response, URL });
-    vm.runInContext(read('service-worker.js'), ctx, { filename: 'service-worker.js' });
+    const ctx = vm.createContext({ self, caches, fetch, Request, Response, URL, AbortSignal });
+    const source = read('service-worker.js');
+    vm.runInContext(build ? renderWorker(source, build, FILES.map(f => [f, ''])) : source, ctx, { filename: 'service-worker.js' });
 
     /** 派发事件，等 waitUntil 全部结束；fetch 事件返回 respondWith 的结果（未接管则 undefined） */
-    async function dispatch(type, request) {
+    async function dispatch(type, event) {
         const waits = [];
         let response;
-        handlers[type]({ request, waitUntil: p => waits.push(p), respondWith: p => { response = p; } });
+        handlers[type]({ ...event, waitUntil: p => waits.push(p), respondWith: p => { response = p; } });
         const out = await response;
         await Promise.all(waits);
         return out;
     }
-    const get = (url, mode = 'cors') => dispatch('fetch', { url: abs(url), method: 'GET', mode });
+    const get = (url, mode = 'cors', method = 'GET') => dispatch('fetch', { request: { url: abs(url), method, mode } });
     const cacheName = () => vm.runInContext('CACHE_NAME', ctx);
-    return { net, stores, caches, dispatch, get, abs, cacheName };
+    return { net, stores, caches, dispatch, get, abs, cacheName, state };
 }
 
-/** index.html 里引用的本地资源 */
-const pageAssets = () => [...read('index.html').matchAll(/<(?:script|link)\b[^>]*?(?:src|href)="([^"]+)"/g)].map(m => m[1]);
-
-test('安装后页面引用的每个资源（含版本号用的 package.json）离线可取', async () => {
+test('装好之后打开页面不等网络，断网也能打开', async () => {
     const w = worker();
     await w.dispatch('install');
+    w.net.requests.length = 0;
+    for (const f of FILES) assert.strictEqual((await w.get(f)).url, w.abs(f));
+    // 邀请链接、index.html 都是同一个页面
+    for (const url of ['?room=abc', 'index.html']) assert.strictEqual((await w.get(url, 'navigate')).url, w.abs('./'));
+    assert.deepStrictEqual(w.net.requests, [], '已缓存的文件不应再请求网络');
+
     w.net.online = false;
-    const assets = [...pageAssets(), 'package.json', 'vendor/trystero.nostr.iife.js'];
-    assert.ok(assets.includes('js/utils/ice-secrets.js'));
-    for (const a of assets) {
-        const res = await w.get(a);
-        assert.strictEqual(res.url, w.abs(a), a);
-    }
+    assert.strictEqual((await w.get('some/page', 'navigate')).url, w.abs('./'));
+    // 脚本/样式拿到 HTML 只会变成语法错误
+    for (const url of ['js/not-cached.js', 'data.json']) assert.strictEqual((await w.get(url)).type, 'error', url);
 });
 
-test('可选的 ice-secrets.js 404 不影响安装；必需文件 404 则安装失败', async () => {
+test('必需文件缺失则安装失败；中继凭据缺失不影响', async () => {
     let w = worker();
-    w.net.missing.add(w.abs('js/utils/ice-secrets.js'));
+    w.net.missing.add(w.abs(TURN));
     await w.dispatch('install');
-    w.net.online = false;
-    assert.strictEqual((await w.get('js/main.js')).status, 200);
-
     w = worker();
-    w.net.missing.add(w.abs('js/main.js'));
+    w.net.missing.add(w.abs('js/app.js'));
     await assert.rejects(w.dispatch('install'));
 });
 
-test('activate 只删除本应用的旧缓存', async () => {
-    const w = worker();
-    for (const n of ['chess-4p-v1', 'chess-4p-v7', w.cacheName(), 'other-site-v1', 'workbox-precache']) await w.caches.open(n);
-    await w.dispatch('activate');
-    assert.deepStrictEqual([...w.stores.keys()].sort(), [w.cacheName(), 'other-site-v1', 'workbox-precache'].sort());
-});
-
-test('离线时只有页面导航回退到 index.html', async () => {
+test('中继凭据总是取最新的，取不到才用上一份', async () => {
     const w = worker();
     await w.dispatch('install');
+    w.net.requests.length = 0;
+    await w.get(TURN);
+    assert.deepStrictEqual(w.net.requests, [w.abs(TURN)]);
+    w.net.missing.add(w.abs(TURN));
+    assert.strictEqual((await w.get(TURN)).status, 404);
     w.net.online = false;
-    for (const url of ['js/not-cached.js', 'styles/not-cached.css', 'data.json']) {
-        const res = await w.get(url);
-        assert.strictEqual(res.type, 'error', url);
-    }
-    assert.strictEqual((await w.get('some/page', 'navigate')).url, w.abs('index.html'));
-    assert.strictEqual((await w.get('?room=abc', 'navigate')).url, w.abs('./'));
+    assert.strictEqual((await w.get(TURN)).status, 200, '404 不能顶掉上一份');
 });
 
-test('不同 ?room= 的导航共用一个缓存条目；跨域与非 GET 不接管', async () => {
+test('更新：换下网络优先的旧版立即接管；之后的新版等用户点刷新', async () => {
+    const stores = new Map([['chess-4p-2.3.1', new Map()], ['other-site-v1', new Map()]]);
+    const a = worker({ build: 'a', stores });
+    await a.dispatch('install');
+    assert.strictEqual(a.state.skipped, true);
+    await a.dispatch('activate');
+    assert.deepStrictEqual([...stores.keys()].sort(), [a.cacheName(), 'other-site-v1'].sort());
+
+    const b = worker({ build: 'b', stores });
+    await b.dispatch('install');
+    assert.strictEqual(b.state.skipped, false, '正在用的页面不能被换掉');
+    assert.strictEqual((await a.get('js/app.js')).build, 'a', '更新前后不能混用两版文件');
+    await b.dispatch('message', { data: 'activate' });
+    assert.strictEqual(b.state.skipped, true);
+    await b.dispatch('activate');
+    assert.deepStrictEqual([...stores.keys()].sort(), [b.cacheName(), 'other-site-v1'].sort());
+    assert.strictEqual((await b.get('js/app.js')).build, 'b');
+});
+
+test('跨域、非 GET、站点目录以外的请求不接管；直接跑源码时完全不缓存', async () => {
     const w = worker();
-    await w.get('?room=aaa', 'navigate');
-    await w.get('?room=bbb', 'navigate');
-    assert.deepStrictEqual([...w.stores.get(w.cacheName()).keys()], [w.abs('./')]);
+    await w.dispatch('install');
     assert.strictEqual(await w.get('https://relay.example.com/x'), undefined);
-    assert.strictEqual(await w.dispatch('fetch', { url: w.abs('api'), method: 'POST', mode: 'cors' }), undefined);
-    assert.strictEqual(w.stores.get(w.cacheName()).size, 1);
+    assert.strictEqual(await w.get(`${ORIGIN}/other-site/`, 'navigate'), undefined);
+    assert.strictEqual(await w.get('package.json', 'cors', 'HEAD'), undefined);
+
+    const dev = worker({ build: null });
+    await dev.dispatch('install');
+    assert.strictEqual(dev.state.skipped, true);
+    assert.strictEqual(await dev.get('./', 'navigate'), undefined);
+    assert.strictEqual(dev.stores.size, 0);
 });

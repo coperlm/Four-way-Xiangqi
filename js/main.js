@@ -21,10 +21,6 @@ class ChessGameApp {
      */
     async initialize() {
         try {
-            
-            // 显示加载状态
-            this.showInitialLoading();
-            
             // 检查浏览器兼容性
             if (!this.checkCompatibility()) {
                 throw new Error('浏览器不兼容');
@@ -46,23 +42,14 @@ class ChessGameApp {
             window.settings = new Settings();
             window.settings.init();
             
-            // 顶部显示版本号（读取 package.json，单一来源）
-            fetch('./package.json')
-                .then(r => (r.ok ? r.json() : null))
-                .then(p => { const el = document.getElementById('appVersion'); if (el && p && p.version) el.textContent = 'v' + p.version; })
-                .catch(() => {});
-            
-            // 隐藏加载状态
-            this.hideInitialLoading();
+            // 顶部版本号：发布版已由 stage-site 写进页面，直接跑源码时才读 package.json
+            const version = document.getElementById('appVersion');
+            if (!version.textContent) {
+                fetch('./package.json').then(r => r.json()).then(p => { version.textContent = 'v' + p.version; }).catch(() => {});
+            }
             
             // 标记为已初始化
             this.isInitialized = true;
-            
-            // 显示欢迎消息
-            setTimeout(() => {
-                Utils.showMessage('🎉 四人象棋游戏加载完成！点击"新游戏"开始', 'success');
-            }, 500);
-            
             
             // 优先尝试恢复联机对局；否则用 ?room= 分享链接自动加入；否则检查单机自动存档
             const os = window.onlineSession;
@@ -100,72 +87,9 @@ class ChessGameApp {
     }
     
     /**
-     * 显示初始加载状态
-     */
-    showInitialLoading() {
-        // 创建加载遮罩
-        const loader = document.createElement('div');
-        loader.id = 'initialLoader';
-        loader.className = 'fixed inset-0 bg-gradient-to-br flex items-center justify-center z-50';
-        
-        loader.innerHTML = `
-            <div class="text-center">
-                <div class="mb-6">
-                    <h1 class="text-4xl font-bold text-amber-800 mb-2">四人象棋</h1>
-                    <p class="text-amber-600">正在加载游戏...</p>
-                </div>
-                
-                <div class="flex justify-center mb-6">
-                    <div class="animate-spin rounded-full h-12 w-12 border-4 border-amber-300 border-t-amber-600"></div>
-                </div>
-                
-                <div class="max-w-md mx-auto">
-                    <div class="bg-white bg-opacity-50 rounded-lg p-4">
-                        <div class="text-sm text-amber-700 space-y-1">
-                            <div class="flex items-center">
-                                <div class="w-2 h-2 bg-green-500 rounded-full mr-2"></div>
-                                <span>加载游戏引擎...</span>
-                            </div>
-                            <div class="flex items-center">
-                                <div class="w-2 h-2 bg-green-500 rounded-full mr-2"></div>
-                                <span>初始化棋盘...</span>
-                            </div>
-                            <div class="flex items-center">
-                                <div class="w-2 h-2 bg-green-500 rounded-full mr-2"></div>
-                                <span>准备游戏界面...</span>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        `;
-        
-        document.body.appendChild(loader);
-    }
-    
-    /**
-     * 隐藏初始加载状态
-     */
-    hideInitialLoading() {
-        const loader = document.getElementById('initialLoader');
-        if (loader) {
-            loader.style.opacity = '0';
-            loader.style.transition = 'opacity 0.5s';
-            loader.style.pointerEvents = 'none';   // 淡出期间不能挡住下面的点击
-            
-            setTimeout(() => {
-                loader.remove();
-            }, 500);
-        }
-    }
-    
-    /**
      * 处理初始化错误
      */
     handleInitializationError(error) {
-        this.hideInitialLoading();
-        
-        // 显示错误信息
         const errorContainer = document.createElement('div');
         errorContainer.className = 'fixed inset-0 bg-red-50 flex items-center justify-center p-4';
         
