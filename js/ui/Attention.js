@@ -10,8 +10,8 @@ class Attention {
         this._awakeTimer = null;
         this._lock = null;         // 亮屏锁
         this._locking = false;
-        // 页面切走时系统会收回亮屏锁，回来要重新申请
-        document.addEventListener('visibilitychange', () => this._syncLock());
+        // 页面切走时系统会收回亮屏锁，回来要重新申请（也重新计时）
+        document.addEventListener('visibilitychange', () => this._keepAwake(engine.gameState.gamePhase === 'playing'));
     }
 
     /** 局面、座位变化后调用 */

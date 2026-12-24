@@ -85,6 +85,12 @@ run('提醒测试', async () => {
     t('[亮屏] 期限内一直保持', held() === 1);
     await advance(2000);
     t('[亮屏] 太久没动静就放开', held() === 0);
+    show('hidden');
+    show('visible');
+    await settle();
+    t('[亮屏] 放开后切走再回来，重新保持', held() === 1);
+    await advance(AWAKE_MS + 1000);
+    t('[亮屏] 回来后仍会按时放开', held() === 0);
     move(c);
     await settle();
     t('[亮屏] 再走一步又保持', held() === 1);
@@ -133,6 +139,20 @@ run('提醒测试', async () => {
     move(host);
     await settle();
     t('[震动] 还没点过页面时不调用', vibrations === 2, vibrations);
+    nav.userActivation.hasBeenActive = true;
+    await leaveAll(all);
+  }
+
+  // ===== 收到新的一局时正好轮到自己：也只提醒一次 =====
+  {
+    const { host, guests: [guest], all } = await table(2, { start: false });
+    host.session.swapWithHost(guest.session.key);
+    await settle();
+    vibrations = 0;
+    host.session.startMatch();
+    await settle();
+    t('[震动] 前提：客人先走', guest.session.myColors.includes(0) && guest.gs.currentPlayer === 0);
+    t('[震动] 客人开局先走只震一次', vibrations === 1, vibrations);
     await leaveAll(all);
   }
 });
