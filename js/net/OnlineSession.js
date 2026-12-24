@@ -429,7 +429,7 @@ class OnlineSession {
         this.participants = [me];
         if (!record) {
             this._readSettingsFromUI();
-            this.view.setStatus(`已创建房间「${this.roomId}」。点“复制邀请链接”发给朋友即可加入。`, 'ok');
+            this.view.setStatus(`已创建房间「${this.roomId}」。把邀请链接发给朋友即可加入。`, 'ok');
             return;
         }
         // 返场房主：身份密钥没变，仍在房间里的玩家凭签名认回自己

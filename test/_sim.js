@@ -96,6 +96,7 @@ global.BoardRenderer = class extends RealBoardRenderer {
 global.GameStatePersistence = load('js/utils/GameStatePersistence.js');
 global.Bot = load('js/ai/Bot.js');
 global.BotDriver = load('js/ai/BotDriver.js');
+global.Attention = load('js/ui/Attention.js');
 const GameEngine = load('js/game/GameEngine.js');
 const Protocol = load('js/net/protocol.js');
 const OnlineSession = load('js/net/OnlineSession.js');
@@ -332,7 +333,7 @@ function run(title, body) {
 }
 
 module.exports = {
-  GameEngine, GameState, ChessPiece, OnlineSession, Replay, Protocol, net, store,
+  GameEngine, GameState, ChessPiece, OnlineSession, Attention, Replay, Protocol, net, store,
   advance, settle, client, table, kill, reload, leaveAll, t, run, report, errors,
   makeRng, sig, invariant, legalMoves, quietMove, setup, now: () => now
 };

@@ -546,6 +546,21 @@ class CDP {
       await host.click('#createRoomBtn');
       await host.wait('window.onlineSession.active && window.onlineSession.roomId');
       const room = await host.eval('window.onlineSession.roomId');
+      // 邀请：手机弹系统分享，关掉分享不算出错；分享不可用时退回复制链接
+      t('[邀请] 电脑上是复制链接', (await host.eval('document.getElementById("inviteBtn").textContent.trim()')) === '复制邀请链接');
+      const share = await host.eval(`(async () => {
+        const view = window.onlineSession.view, shared = [], copied = [], said = [];
+        const { showMessage } = Utils; Utils.showMessage = text => said.push(text);
+        view._canShare = () => true; view._copyLink = url => copied.push(url);
+        let fail = null;
+        Object.defineProperty(navigator, 'share', { configurable: true, value: async data => { shared.push(data); if (fail) throw new DOMException('x', fail); } });
+        const click = async () => { document.getElementById('inviteBtn').click(); await new Promise(r => setTimeout(r, 20)); };
+        await click(); fail = 'AbortError'; await click(); const quiet = copied.length === 0 && said.length === 0; fail = 'NotAllowedError'; await click();
+        delete view._canShare; delete view._copyLink; delete navigator.share; Utils.showMessage = showMessage;
+        return { url: shared[0].url, n: shared.length, quiet, copied, want: location.origin + location.pathname + window.onlineSession.inviteQuery() };
+      })()`);
+      t('[邀请] 系统分享带完整链接', share.url === share.want && share.n === 3, J(share));
+      t('[邀请] 自己关掉分享不提示；分享失败改为复制', share.quiet && share.copied.join() === share.want, J(share));
       t('[补位] 一个人时不能开始', await host.eval('document.getElementById("startOnlineBtn").disabled'));
       await host.click('#fillBotsBtn');
       t('[补位] 补满后名册列出三个电脑', (await host.eval('[...document.querySelectorAll("#lobbyRoster .roster__name")].map(n => n.textContent).join()')).endsWith('电脑1,电脑2,电脑3')

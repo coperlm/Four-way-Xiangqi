@@ -14,7 +14,7 @@ class OnlineView {
         const s = this.session;
         this.el = {
             name: $('playerNameInput'), mode: $('modeSelect'), victory: $('victorySelect'), ff: $('friendlyFireCheck'),
-            create: $('createRoomBtn'), copy: $('copyInviteBtn'), join: $('joinRoomBtn'), joinInput: $('joinRoomInput'),
+            create: $('createRoomBtn'), invite: $('inviteBtn'), join: $('joinRoomBtn'), joinInput: $('joinRoomInput'),
             botRow: $('botRow'), botLevel: $('botLevelSelect'), fillBots: $('fillBotsBtn'),
             status: $('onlineStatus'), roster: $('onlineRoster'), start: $('startOnlineBtn'), leave: $('leaveRoomBtn'),
             retry: $('onlineRetryBtn'), chatOpen: $('chatOpenBtn'), chatBadge: $('chatBadge'), chatLog: $('chatLog'), chatInput: $('chatInput'),
@@ -27,7 +27,8 @@ class OnlineView {
         on(this.el.ff, 'change', settingsChanged);
         on(this.el.name, 'change', () => s.rename(this.el.name.value));
         on(this.el.create, 'click', () => s.create());
-        on(this.el.copy, 'click', () => this.copyInvite());
+        on(this.el.invite, 'click', () => this.invite());
+        if (this.el.invite && this._canShare()) this.el.invite.querySelector('span').textContent = '邀请朋友';
         on(this.el.join, 'click', () => s.join(this.el.joinInput ? this.el.joinInput.value : ''));
         on(this.el.joinInput, 'keydown', e => { if (e.key === 'Enter') { e.preventDefault(); s.join(this.el.joinInput.value); } });
         on(this.el.start, 'click', () => s.startMatch());
@@ -169,8 +170,17 @@ class OnlineView {
         this.setStatus(text, 'ok');
     }
 
-    copyInvite() {
-        const text = `${location.origin}${location.pathname}${this.session.inviteQuery()}`;
+    /** 手机上用系统分享；电脑的系统分享不好用，还是复制链接 */
+    _canShare() { return !!navigator.share && matchMedia('(hover:none) and (pointer:coarse)').matches; }
+
+    invite() {
+        const url = `${location.origin}${location.pathname}${this.session.inviteQuery()}`;
+        if (!this._canShare()) { this._copyLink(url); return; }
+        navigator.share({ title: '四人象棋', text: `来下四人象棋，房间号 ${this.session.roomId}`, url })
+            .catch(e => { if (e.name !== 'AbortError') this._copyLink(url); });   // AbortError：自己关掉了分享
+    }
+
+    _copyLink(text) {
         const manual = () => Utils.confirmModal(`请手动复制邀请链接：\n${text}`, '好', '关闭');
         if (navigator.clipboard && navigator.clipboard.writeText) {
             navigator.clipboard.writeText(text).then(() => Utils.showMessage('邀请链接已复制，发给朋友即可加入', 'success')).catch(manual);

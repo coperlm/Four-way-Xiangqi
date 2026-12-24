@@ -63,7 +63,7 @@ class Sound {
         this._tone(freq * 0.5, dur * 1.3, 'sine', gain * 0.45, delay);   // 木质感
     }
 
-    /** name: move | capture | check | end | undo | start */
+    /** name: move | capture | check | end | undo | start | turn */
     play(name) {
         if (!this.enabled) return;
         this._ensure();
@@ -76,6 +76,7 @@ class Sound {
             case 'end': [523, 659, 784, 1046].forEach((f, i) => this._tone(f, 0.16, 'sine', 0.06, i * 0.12)); break;
             case 'undo': this._tone(520, 0.1, 'sine', 0.05); this._tone(360, 0.14, 'sine', 0.05, 0.09); break;
             case 'start': this._clack(1200, 0.05, 0.4); break;
+            case 'turn': this._tone(660, 0.14, 'sine', 0.07); this._tone(880, 0.22, 'sine', 0.07, 0.14); break;
             default: break;
         }
     }
