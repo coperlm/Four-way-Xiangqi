@@ -429,7 +429,7 @@ class OnlineSession {
         this.participants = [me];
         if (!record) {
             this._readSettingsFromUI();
-            this.view.setStatus(`已创建房间「${this.roomId}」。点“复制邀请链接”发给朋友即可加入。`, 'ok');
+            this.view.setStatus(`已创建房间「${this.roomId}」。把邀请链接发给朋友即可加入。`, 'ok');
             return;
         }
         // 返场房主：身份密钥没变，仍在房间里的玩家凭签名认回自己
@@ -1181,15 +1181,17 @@ class OnlineSession {
         // 大快照分片发送，可能晚于后发的动作到达：同一局里不能退回旧序号
         if (!fresh && d.term === this.term && d.seq < this._lastSeq) return;
         if (fresh && this.gameEngine.replaying) this.gameEngine.replay.exit();
+        const previous = this.gameId;
+        this.gameId = d.gameId;   // 先换：载入时界面就会按它判断是不是新的一局
         try {
             this.gameEngine.loadState(d.game, d.startedAt, d.elapsed);
         } catch (e) {
+            this.gameId = previous;
             console.warn('[online] 丢弃无效快照', e);
             return;
         }
         this.term = d.term;
         this._lastSeq = d.seq;
-        this.gameId = d.gameId;
         this.started = true;
         this._resyncPending = false;
         // 等快照期间收到过更新的动作：它们没有执行，这份快照也不含，再要一份

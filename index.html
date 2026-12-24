@@ -33,6 +33,7 @@
     <script defer src="js/board/BoardRenderer.js"></script>
     <script defer src="js/ai/Bot.js"></script>
     <script defer src="js/ai/BotDriver.js"></script>
+    <script defer src="js/ui/Attention.js"></script>
     <script defer src="js/game/GameEngine.js"></script>
     <script defer src="js/ui/GameInterface.js"></script>
     <script defer src="js/net/protocol.js"></script>
@@ -195,7 +196,7 @@
             <div id="onlineSetup" class="form-group hidden">
                 <div id="roomCard" class="room-card hidden">
                     <span>房间号 <b id="lobbyRoomCode">—</b></span>
-                    <button id="copyInviteBtn" class="btn btn--small"><svg class="ico"><use href="#i-link"/></svg><span>复制邀请链接</span></button>
+                    <button id="inviteBtn" class="btn btn--small"><svg class="ico"><use href="#i-link"/></svg><span>复制邀请链接</span></button>
                 </div>
                 <div id="lobbyRoster" class="roster"></div>
                 <div id="botRow" class="join-row hidden">
@@ -271,6 +272,7 @@
             </div>
             <label class="switch"><input id="settingDark" type="checkbox"><span>深色模式</span></label>
             <label class="switch"><input id="settingSound" type="checkbox"><span>音效</span></label>
+            <label class="switch hidden"><input id="settingVibrate" type="checkbox"><span>联机轮到我时震动</span></label>
             <fieldset id="settingSkin" class="skins">
                 <legend class="field-label">棋盘皮肤</legend>
                 <label class="skin" data-skin="wood"><input type="radio" name="skin" value="wood"><i></i>木色</label>
@@ -405,6 +407,7 @@
                     <li><b>打到仅剩一队</b>：一队全部出局才结束。</li>
                     <li>混战按出局顺序排名次。</li>
                     <li>对局中可以「求和」：本地直接和棋，联机需要其他玩家都同意。</li>
+                    <li>连续 60 手没有吃子时会提醒可以求和，不会强制判和。</li>
                 </ul>
             </div>
 

@@ -11,6 +11,7 @@ class GameEngine {
         this.replay = null;           // Replay 构造时挂入
         this.bots = {};               // 本地对局：由电脑控制的颜色 { 颜色: 棋力 }（联机的在座位名册里）
         this.botDriver = new BotDriver(this);
+        this.attention = new Attention(this);
         this.gameStartTime = null;
         this.turnStartedAt = null;    // 本回合开始时间（本机时钟，已扣除停表的时长）
         this._pausedAt = null;        // 当前方离线而停表的时刻
@@ -154,6 +155,7 @@ class GameEngine {
         }
         if (fx.move) this.announceMove(fx);
         this.announce(events);
+        if (fx.move) this.suggestDraw();
         this.updateUI();
         if (!this.replaying) this.updateMoveHistory();
 
@@ -218,6 +220,13 @@ class GameEngine {
             if (event.type === 'check' && window.sound) window.sound.play('check');
         }
         if (first) Utils.showBanner(...first, lines.join(' · '));
+    }
+
+    /** 久无吃子时提醒可以求和；不强制判和，要不要继续由玩家定 */
+    suggestDraw() {
+        const quiet = Bot.quietPlies(this.gameState);
+        if (!quiet || quiet % Bot.STALE_PLIES || !this.participating()) return;
+        Utils.showMessage(`已连续 ${quiet} 手没有吃子，想结束可以点「求和」`, 'info', 6000);
     }
 
     /** 本地对局存档：进行中保存，终局清除 */
@@ -412,6 +421,7 @@ class GameEngine {
         this.updateBoardEnabled();
         this.updateTurnTimer();
         this.botDriver.update();
+        this.attention.update();
     }
 
     /**
@@ -520,14 +530,16 @@ class GameEngine {
         }
     }
 
+    /** 本机的人是否还在这一局里（不是旁观，也没有全部出局） */
+    participating() {
+        if (!this.canAct()) return false;
+        return this.online ? this.session.myColors.some(c => !this.gameState.eliminationOrder.includes(c)) : this.humansInPlay();
+    }
+
     updateButtons() {
-        const gs = this.gameState;
-        const mine = this.online ? this.session.myColors : null;
-        const spectator = !!mine && !mine.length;
-        const out = mine ? mine.length > 0 && mine.every(c => gs.eliminationOrder.includes(c)) : !this.humansInPlay();
-        const playing = this.canAct() && !spectator && !out;
+        const playing = this.participating();
         const set = (id, enabled) => { const el = document.getElementById(id); if (el) el.disabled = !enabled; };
-        set('undoBtn', playing && gs.moveHistory.length > 0);
+        set('undoBtn', playing && this.gameState.moveHistory.length > 0);
         set('surrenderBtn', playing);
         set('drawBtn', playing);
     }

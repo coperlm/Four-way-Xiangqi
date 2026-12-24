@@ -47,7 +47,39 @@ run('引擎结算测试', async () => {
     ], 0);
     banners.length = 0;
     c.engine.perform({ type: 'move', from: [0, 1], to: [0, 0] });
-    t('[横幅] 出局与将军都看得到', banners.length === 1 && /^将帅被吃\|黑方 出局.*绿方被将军\|3$/.test(banners[0]), JSON.stringify(banners));
+    t('[横幅] 出局与将军都看得到，早已被将军的绿方不重复报', banners.join() === '将帅被吃|黑方 出局 · 蓝方被将军|3', JSON.stringify(banners));
+  }
+
+  // ===== 将军的那一步就弹横幅，不等轮到被将军的人；没解将也不反复弹 =====
+  {
+    const c = client(), step = (...m) => { banners.length = 0; return c.engine.perform({ type: 'move', from: m.slice(0, 2), to: m.slice(2) }) && banners.join(); };
+    c.engine.newGame();
+    setup(c.gs, [['king', 0, 0, 9], ['king', 1, 9, 0], ['king', 2, 9, 9], ['king', 3, 0, 0], ['rook', 0, 3, 5], ['rook', 3, 5, 2], ['pawn', 2, 9, 6, 'up'], ['pawn', 1, 9, 3, 'down']], 0);
+    t('[将军] 红方走完立即提示黑方被将军', step(3, 5, 3, 0) === '将军|黑方被将军|3');
+    t('[将军] 绿、蓝走棋时不重复弹', step(9, 6, 9, 5) === '' && step(9, 3, 9, 4) === '');
+    t('[将军] 黑方不解将也不再弹', step(5, 2, 5, 3) === '');
+    c.engine.perform({ type: 'undo' });
+    t('[将军] 解了将再被将军会重新弹', step(0, 0, 0, 1) === '' && step(3, 0, 3, 1) === '将军|黑方被将军|3', banners.join());
+  }
+
+  // ===== 连续 60 手没吃子：提醒可以求和，每 60 手一次 =====
+  {
+    const { showMessage } = Utils, said = [];
+    Utils.showMessage = text => said.push(text);
+    const c = client();
+    c.engine.newGame();
+    setup(c.gs, [['king', 0, 0, 9], ['king', 1, 9, 0], ['king', 2, 9, 9], ['king', 3, 0, 0], ['rook', 0, 1, 6], ['pawn', 3, 1, 5, 'down']], 0);
+    const shuffle = n => { for (let i = 0; i < n; i++) { const k = c.gs.board.flat().find(p => p && p.player === c.gs.currentPlayer && p.type === 'king'); c.engine.perform({ type: 'move', from: [k.x, k.y], to: [k.x, [9, 0].includes(k.y) ? Math.abs(k.y - 1) : k.y === 1 ? 0 : 9] }); } };
+    const hints = () => said.filter(m => /求和/.test(m)).length;
+    shuffle(59);
+    t('[求和提醒] 59 手时还没有', hints() === 0 && c.gs.moveHistory.length === 59, `${hints()} ${c.gs.moveHistory.length}`);
+    shuffle(1);
+    t('[求和提醒] 第 60 手提醒', hints() === 1);
+    shuffle(59);
+    t('[求和提醒] 之后每 60 手才再提醒，对局照常', hints() === 1 && c.gs.gamePhase === 'playing');
+    shuffle(1);
+    t('[求和提醒] 第 120 手再提醒一次', hints() === 2);
+    Utils.showMessage = showMessage;
   }
 
   // ===== 将军横幅用被将军一方的颜色，不是走子一方的 =====

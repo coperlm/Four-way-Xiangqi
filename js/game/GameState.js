@@ -93,32 +93,41 @@ class GameState {
 
     // ================= 对局操作：返回事件数组；操作不成立返回 null =================
     // 事件：{type:'knockout', player, reason:'captured'|'checkmate'|'stalemate'|'resign'|'kicked'}
-    //       {type:'check', player}   {type:'end'}
+    //       {type:'check', player}（这次操作之后才被将军的）   {type:'end'}
 
     applyMove(fromX, fromY, toX, toY) {
         if (this.gamePhase !== 'playing' || !this.ruleValidator.isValidMove(fromX, fromY, toX, toY)) return null;
+        const checked = this.checkedPlayers();
         this.movePiece(fromX, fromY, toX, toY);
-        return this.settle();
+        return this.settle([], checked);
     }
 
     /** 认输 / 被移出：整组颜色一起淘汰后再判终局（避免淘汰第一个就结束、第二个没处理） */
     resign(colors, reason = 'resign') {
         if (this.gamePhase !== 'playing') return null;
+        const checked = this.checkedPlayers();
         const events = [];
         for (const player of colors) {
             if (!this.hasKing(player)) continue;
             this.eliminatePlayer(player);
             events.push({ type: 'knockout', player, reason });
         }
-        return events.length ? this.settle(events) : null;
+        return events.length ? this.settle(events, checked) : null;
     }
 
     /** 跳过当前方回合（2.6 及以前的房主对离线玩家的处理）：只推进回合，不动棋盘 */
     skipTurn() {
         if (this.gamePhase !== 'playing') return null;
         this.selectedPiece = null;
+        const checked = this.checkedPlayers();
         this.nextPlayer();
-        return this.settle();
+        return this.settle([], checked);
+    }
+
+    /** 正被将军的各方，从当前行棋方数起 */
+    checkedPlayers() {
+        const order = Config.TURN_ORDER, at = order.indexOf(this.currentPlayer);
+        return order.map((_, i) => order[(at + i) % 4]).filter(p => this.ruleValidator.pieceManager.isInCheck(p));
     }
 
     declareDraw() {
@@ -133,9 +142,9 @@ class GameState {
     /**
      * 每次操作后的统一结算：将/帅被吃 或 当前方完全无子可动 → 出局（可连锁），并判终局。
      * 本变体不强制应对将军，因此没有“将死自动出局”——只有无子可动时才按是否被将军区分文案。
+     * @param {number[]} [checkedBefore] 操作之前就被将军的各方：不再重复报告
      */
-    settle(events = []) {
-        const inCheck = p => this.ruleValidator.pieceManager.isInCheck(p);
+    settle(events = [], checkedBefore = []) {
         for (let guard = 0; guard < 8 && this.gamePhase === 'playing'; guard++) {
             for (let p = 0; p < 4; p++) {
                 if (!this.hasKing(p) && !this.eliminationOrder.includes(p) && !this.outOfPlay.includes(p)) {
@@ -147,17 +156,15 @@ class GameState {
 
             const cur = this.currentPlayer;
             if (!this.hasKing(cur)) { this.nextPlayer(); continue; }
-            const checked = inCheck(cur);
-            if (this.hasLegalMove(cur)) {
-                if (checked) events.push({ type: 'check', player: cur });
-                break;
-            }
+            if (this.hasLegalMove(cur)) break;
+            const reason = this.ruleValidator.pieceManager.isInCheck(cur) ? 'checkmate' : 'stalemate';
             this.eliminatePlayer(cur);
-            events.push({ type: 'knockout', player: cur, reason: checked ? 'checkmate' : 'stalemate' });
+            events.push({ type: 'knockout', player: cur, reason });
             if (this.checkGameEnd()) break;
             this.nextPlayer();
         }
         if (this.gamePhase === 'finished') events.push({ type: 'end' });
+        else for (const player of this.checkedPlayers()) if (!checkedBefore.includes(player)) events.push({ type: 'check', player });
         return events;
     }
 
