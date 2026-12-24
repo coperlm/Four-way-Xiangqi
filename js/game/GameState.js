@@ -253,10 +253,10 @@ class GameState {
 
     /** 切换到下一个玩家（顺时针 红0→绿2→蓝1→黑3；跳过已无将者） */
     nextPlayer() {
-        const clockwiseOrder = [0, 2, 1, 3];
-        const currentIndex = clockwiseOrder.indexOf(this.currentPlayer);
+        const order = Config.TURN_ORDER;
+        const currentIndex = order.indexOf(this.currentPlayer);
         for (let step = 1; step <= 4; step++) {
-            const cand = clockwiseOrder[(currentIndex + step) % 4];
+            const cand = order[(currentIndex + step) % 4];
             if (step === 4 || this.hasKing(cand)) { this.currentPlayer = cand; break; }
         }
         this.selectedPiece = null;

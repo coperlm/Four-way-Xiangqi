@@ -5,12 +5,13 @@ class GameStatePersistence {
         this.storageKey = 'chess_game_state';
     }
 
-    saveGameState(gameState, startedAt) {
+    saveGameState(gameState, startedAt, bots) {
         try {
             localStorage.setItem(this.storageKey, JSON.stringify({
                 v: 4,
                 timestamp: Date.now(),
                 startedAt: startedAt || null,
+                bots,
                 game: gameState.serialize()
             }));
             return true;
@@ -72,7 +73,7 @@ class GameStatePersistence {
 
     restoreGameState(gameEngine, savedData) {
         try {
-            gameEngine.loadState(savedData.game, savedData.startedAt);
+            gameEngine.loadState(savedData.game, savedData.startedAt, 0, savedData.bots);
             return true;
         } catch (error) {
             console.error('Failed to restore game state:', error);

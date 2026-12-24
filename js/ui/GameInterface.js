@@ -115,6 +115,9 @@ class GameInterface {
         if (this.setupEls.startLocal) this.setupEls.startLocal.addEventListener('click', () => this.startLocal());
 
         const bind = (id, fn) => { const el = $(id); if (el) el.addEventListener('click', fn); };
+        bind('botPresetBtn', () => this.writeBots({ 1: Bot.DEFAULT_LEVEL, 2: Bot.DEFAULT_LEVEL, 3: Bot.DEFAULT_LEVEL }));
+        const mode = $('modeSelect');
+        if (mode) mode.addEventListener('change', () => this.updateOnlinePanel());
         bind('setupOpenBtn', () => this.openSetup());
         bind('replayOpenBtn', () => this.openReplay());
         bind('rulesOpenBtn', () => this.openRules());
@@ -190,6 +193,8 @@ class GameInterface {
         show('setupModes', !inRoom);
         // 联机的规则在进房后由房主选，建房前不用管
         show('setupRulesGroup', active || this.setupMode === 'local');
+        const mode = document.getElementById('modeSelect');
+        show('localBots', !inRoom && this.setupMode === 'local' && !!mode && mode.value === Config.MODES.TEAM);
         text('setupTitle', inRoom ? '房间' : '开始对局');
         text('setupOpenLabel', inRoom ? '房间' : '新游戏');
     }
@@ -216,8 +221,18 @@ class GameInterface {
         this.updateOnlinePanel();
     }
 
+    /** 本地对局各颜色由谁下：选了电脑的 { 颜色: 棋力 } */
+    readBots() {
+        return Object.fromEntries([...document.querySelectorAll('#localBots select')].filter(s => s.value).map(s => [s.dataset.color, s.value]));
+    }
+
+    writeBots(bots) {
+        document.querySelectorAll('#localBots select').forEach(s => { s.value = bots[s.dataset.color] || ''; });
+    }
+
     /** 续上本地存档：设置窗口让开，直接看棋盘 */
     resumeLocal() {
+        this.writeBots(this.gameEngine.bots);
         this._setSetupMode('local');
         this.configured = true;
         this.closeSetup();

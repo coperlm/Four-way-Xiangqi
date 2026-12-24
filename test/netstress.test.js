@@ -1,5 +1,5 @@
 /**
- * 联机随机操作压力测试：走子 / 悔棋 / 认输 / 求和 / 踢人 / 掉线重连 / 重开，多种规则与人数
+ * 联机随机操作压力测试：走子 / 悔棋 / 认输 / 求和 / 踢人 / 掉线重连 / 重开 / 电脑补位，多种规则与人数
  * 运行: node test/netstress.test.js      SEED=123 可换一组随机序列
  */
 const S = require('./_sim');
@@ -17,13 +17,16 @@ run('联机压力测试', async () => {
   const seed = Number(process.env.SEED) || 20261224;
   const rng = makeRng(seed);
   const pick = list => list[Math.floor(rng() * list.length)];
-  const done = { move: 0, undo: 0, resign: 0, draw: 0, kick: 0, reconnect: 0, rematch: 0 };
+  const done = { move: 0, bot: 0, undo: 0, resign: 0, draw: 0, kick: 0, reconnect: 0, rematch: 0 };
   let failure = null;
 
   for (let g = 0; g < 30 && !failure; g++) {
     const settings = pick(RULES);
     const size = settings.mode === 'ffa' ? pick([3, 4]) : pick([2, 3, 4]);
-    const { host, guests } = await table(size, { settings });
+    const { host, guests } = await table(size, { settings, start: false });
+    if (rng() < 0.6) host.session.fillBots();
+    host.session.startMatch();
+    await settle();
     const live = new Set([host, ...guests]);
     const gone = [];
     const created = [host, ...guests];
@@ -37,6 +40,8 @@ run('联机压力测试', async () => {
         if (who) {
           const moves = legalMoves(who);
           if (moves.length) { who.engine.requestMove(...pick(moves)); done.move++; }
+        } else if (host.engine.botLevel(host.gs.currentPlayer)) {
+          await advance(BotDriver.BOT_DELAY_MS + 50); done.bot++;
         } else await advance(S.OnlineSession.OFFLINE_SKIP_MS + 100);
       } else if (r < 0.78) {
         pick([...live]).session.requestUndo(); done.undo++;

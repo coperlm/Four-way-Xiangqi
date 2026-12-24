@@ -9,6 +9,9 @@ class Config {
     };
     static TEAM_NAMES = { TEAM1: '红蓝队', TEAM2: '绿黑队' };
     
+    // 行棋顺序（顺时针）：红 → 绿 → 蓝 → 黑
+    static TURN_ORDER = [0, 2, 1, 3];
+
     // 对战模式
     static MODES = {
         TEAM: 'team', // 两两组队（红蓝 vs 绿黑）

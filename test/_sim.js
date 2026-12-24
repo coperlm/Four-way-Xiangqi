@@ -94,6 +94,8 @@ global.BoardRenderer = class extends RealBoardRenderer {
   setEnabled(on) { this.enabled = !!on; }
 };
 global.GameStatePersistence = load('js/utils/GameStatePersistence.js');
+global.Bot = load('js/ai/Bot.js');
+global.BotDriver = load('js/ai/BotDriver.js');
 const GameEngine = load('js/game/GameEngine.js');
 const Protocol = load('js/net/protocol.js');
 const OnlineSession = load('js/net/OnlineSession.js');
