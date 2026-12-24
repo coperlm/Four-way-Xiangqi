@@ -338,7 +338,9 @@ class OnlineSession {
             // 显式给出 STUN（+ 可选 TURN），否则跨网络（CGNAT/对称 NAT）常打不通
             const ice = Config.iceServers();
             if (ice.length) cfg.rtcConfig = { iceServers: ice };
-            this.room = Trystero.joinRoom(cfg, roomId, { onJoinError: info => this._onJoinError(info) });
+            // 已离开的房间也可能迟到地报错，不能算到当前房间头上
+            const room = Trystero.joinRoom(cfg, roomId, { onJoinError: info => { if (this.room === room) this._onJoinError(info); } });
+            this.room = room;
         } catch (e) {
             this.room = null;
             this.view.setStatus('加入房间失败: ' + (e && e.message), 'error');

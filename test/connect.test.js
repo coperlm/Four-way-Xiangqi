@@ -59,6 +59,16 @@ run('联机加入阶段测试', async () => {
   console.warn = warn;
   t('提示找不到房主后又发现连不上，换成更具体的说明', /无法连接到房主/.test(lost.session.lobbyHint().text));
 
+  // ---- 已离开的房间迟到的报错 ----
+  const moved = client();
+  moved.session.join('nobody77');
+  await settle();
+  const stale = net.entry(moved.session.selfId).callbacks;
+  moved.session.join('nobody66');
+  await settle();
+  stale.onJoinError({ error: 'incorrect room password when decrypting offer' });
+  t('离开的房间迟到的报错不影响当前房间', /正在连接房主/.test(moved.session.lobbyHint().text), moved.session.lobbyHint().text);
+
   // ---- 房主出现后提示清除 ----
   const early = client();
   early.session.join('later234');
@@ -80,5 +90,5 @@ run('联机加入阶段测试', async () => {
   t('http 局域网地址下明确提示而非静默失败', insecure.session.active === false && /HTTPS/.test(insecure.statuses[0]));
   delete globalThis.isSecureContext;
 
-  await leaveAll([host, lost, blocked, early, late]);
+  await leaveAll([host, lost, blocked, moved, early, late]);
 });
