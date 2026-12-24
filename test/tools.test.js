@@ -83,10 +83,10 @@ test('inject-ice：支持 Metered.txt 里的 JS 字面量 snippet', t => {
 test('inject-ice：JS 专有转义按 JavaScript 语义解码', t => {
   const s = injectSetup(t);
   fs.writeFileSync(path.join(s.dir, 'Metered.txt'),
-    String.raw`iceServers: [{ urls: 'turn:relay.example:443', username: "u\x41", credential: 'p\x40ss\'\u0021' }]`);
+    String.raw`iceServers: [{ urls: 'turn:relay.example:443', username: "u\x41", credential: 'p\x40ss\'\u0021\u{40}' }]`);
   const res = run(s.dir, 'tools/inject-ice.js');
   assert.strictEqual(res.status, 0, res.stderr);
-  assert.deepStrictEqual(s.injected(), [{ urls: 'turn:relay.example:443', username: 'uA', credential: "p@ss'!" }]);
+  assert.deepStrictEqual(s.injected(), [{ urls: 'turn:relay.example:443', username: 'uA', credential: "p@ss'!@" }]);
 });
 
 test('inject-ice：非空但不合法的来源 → 退出码 1，不产出坏 JS', t => {
@@ -98,6 +98,8 @@ test('inject-ice：非空但不合法的来源 → 退出码 1，不产出坏 JS
     夹带代码: `[${turn}]; alert(1)`,
     值是表达式: `[{urls:"turn:a.example:80",username:"u",credential:atob("topsecret")}]`,
     TURN缺凭据: `[{urls:"turn:a.example:80"}]`,
+    八进制转义: String.raw`[{urls:'turn:a.example:80',username:'u',credential:'topsecret\100'}]`,
+    写坏的转义: String.raw`[{urls:'turn:a.example:80',username:'u',credential:'topsecret\xZZ'}]`,
     urls不是地址: `[{urls:"a.example"}]`,
     不是数组: turn
   };
