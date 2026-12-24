@@ -18,7 +18,8 @@ class Attention {
     update() {
         const { engine } = this, gs = engine.gameState;
         const playing = gs.gamePhase === 'playing';
-        const mine = playing && this._waitedForMe();
+        // 本地对局被回放或摆棋盖住时是停着的，不用催
+        const mine = playing && (engine.online || !engine.overlay) && this._waitedForMe();
         const turn = mine ? [engine.matchKey, gs.turn, gs.currentPlayer].join() : null;
         if (turn !== this._turn) {
             this._turn = turn;

@@ -298,12 +298,43 @@ html[data-theme="dark"] .chess-cell:is(.premove-from, .premove-to){ outline-colo
 @media (orientation:landscape) and (max-width:1100px){ .actions .btn:not(.btn--primary){ flex-direction:column; gap:0; font-size:.75rem; } }
 @media (orientation:landscape) and (max-height:520px){ .actions{ gap:5px; } .btn{ min-height:38px; } .actions .btn--primary{ font-size:.875rem; } }
 
-/* 回放时取代操作按钮，所以不会挡住棋盘和走法列表 */
-.side:has(#replayBar:not(.hidden)) .actions{ display:none; }
-.replay-bar{ display:grid; grid-template-columns:repeat(4, 1fr) 1.4fr; gap:6px; }
+/* 回放、摆棋时取代操作按钮，所以不会挡住棋盘和走法列表 */
+.side:has(:is(#replayBar, #editorBar):not(.hidden)) .actions{ display:none; }
+.replay-bar{ display:grid; grid-template-columns:repeat(4, 1fr); gap:6px; }
+.replay-bar .btn:not(:has(.ico)){ grid-column:span 2; }
 .replay-bar .btn{ padding-inline:.2rem; }
 .replay-bar__status{ grid-column:1 / -1; font-size:.8125rem; color:var(--muted); text-align:center; font-variant-numeric:tabular-nums; }
-@media (orientation:landscape){ .replay-bar{ grid-template-columns:repeat(4, 1fr); } .replay-bar .btn--primary{ grid-column:1 / -1; } }
+@media (orientation:landscape){ .replay-bar .btn:not(:has(.ico)){ grid-column:1 / -1; } }
+
+/* ===================== 摆棋 ===================== */
+.editor{ gap:8px; flex:none; }
+.editor .note{ min-height:1.55em; }
+.editor__colors, .editor__tools{ display:grid; grid-template-columns:repeat(4, 1fr); gap:6px; }
+.editor__colors button{ min-height:36px; border-radius:var(--r-s); font-weight:700; background:var(--surface-2); box-shadow:inset 0 0 0 1px var(--line); }
+.editor__colors [aria-pressed="true"]{ box-shadow:inset 0 0 0 2.5px currentColor; }
+.editor__box{ display:grid; grid-template-columns:repeat(8, 1fr); gap:6px; }
+.editor__box .disc{ position:relative; width:100%; max-width:52px; justify-self:center; font-size:1.35rem; }
+.editor__box .disc:disabled{ opacity:.28; cursor:default; }
+.editor__box .disc[aria-pressed="true"]{ outline:3px solid var(--turn); outline-offset:2px; }
+.editor__tools .btn{ padding-inline:.2rem; }
+.editor__end{ display:grid; grid-template-columns:1.25fr .8fr 1fr; gap:6px; }
+.editor__end .btn{ padding-inline:.2rem; }
+.editor__end .input{ padding-left:.6rem; font-size:.875rem; }
+@media (orientation:portrait) and (max-width:639px){ body:has(#editorBar:not(.hidden)) .side--right{ display:none; } }
+/* 兵卒的朝向，只在摆棋时显示 */
+body:has(#editorBar:not(.hidden)) .disc[data-facing]::before{ content:"↑"; position:absolute; right:-6%; top:-6%; width:1.5em; height:1.5em; display:flex; align-items:center; justify-content:center; border-radius:50%;
+  font:700 .5em/1 system-ui,sans-serif; -webkit-text-stroke:0; color:#fff; background:#5b351b; }
+body:has(#editorBar:not(.hidden)) .disc[data-facing="down"]::before{ content:"↓"; }
+body:has(#editorBar:not(.hidden)) .disc[data-facing="left"]::before{ content:"←"; }
+body:has(#editorBar:not(.hidden)) .disc[data-facing="right"]::before{ content:"→"; }
+@media (orientation:landscape){
+  .editor__box{ grid-template-columns:repeat(4, 1fr); }
+  .editor__end{ grid-template-columns:1fr 1.6fr; } .editor__end .input{ grid-column:1 / -1; }
+}
+@media (orientation:landscape) and (max-width:1100px){
+  .editor{ padding:8px; } .editor__colors, .editor__tools{ gap:4px; } .editor__box{ gap:4px; } .editor__box .disc{ font-size:1rem; }
+  .editor__tools{ grid-template-columns:1fr 1fr; } .editor__end{ grid-template-columns:1fr; }
+}
 
 /* ===================== 面板：联机状态、走子记录 ===================== */
 .panel{ display:flex; flex-direction:column; min-height:0; padding:12px 14px; border-radius:var(--r); background:var(--surface); box-shadow:var(--shadow), inset 0 0 0 1px var(--line); }
@@ -371,6 +402,7 @@ html[data-theme="dark"] .chess-cell:is(.premove-from, .premove-to){ outline-colo
 .form-group{ margin-top:1rem; }
 .bots-head{ display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:.4rem; }
 .bots-head .field-label{ margin:0; }
+.start-buttons{ display:flex; gap:6px; }
 .bots-grid{ display:grid; grid-template-columns:1fr 1fr; gap:8px 12px; }   /* 与棋盘四角的位置一致 */
 .bots-grid label{ display:flex; align-items:center; gap:6px; min-width:0; }
 .bots-grid .input{ padding-inline:.6rem 1.8rem; background-position:right .5rem center; }

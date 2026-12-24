@@ -3,6 +3,7 @@ class GameInterface {
     constructor(gameEngine) {
         this.gameEngine = gameEngine;
         this.configured = false;   // 是否已做过对局设置（未设置不允许开局）
+        this.start = null;         // 本地对局的开局局面；null = 标准开局
         
         // 联机会话（Trystero）
         this.onlineSession = null;
@@ -19,6 +20,9 @@ class GameInterface {
             this.replay.init();
             window.replay = this.replay;
         }
+
+        this.editor = new BoardEditor(gameEngine);
+        this.editor.init();
         
         this.initialize();
     }
@@ -116,6 +120,8 @@ class GameInterface {
 
         const bind = (id, fn) => { const el = $(id); if (el) el.addEventListener('click', fn); };
         bind('botPresetBtn', () => this.writeBots({ 1: Bot.DEFAULT_LEVEL, 2: Bot.DEFAULT_LEVEL, 3: Bot.DEFAULT_LEVEL }));
+        bind('editStartBtn', () => { this.closeSetup(); this.editor.enter(this.start || StartPosition.standard()); });
+        bind('resetStartBtn', () => this._setStart(null));
         bind('setupOpenBtn', () => this.openSetup());
         bind('replayOpenBtn', () => this.openReplay());
         bind('rulesOpenBtn', () => this.openRules());
@@ -192,6 +198,7 @@ class GameInterface {
         // 联机的规则在进房后由房主选，建房前不用管
         show('setupRulesGroup', active || this.setupMode === 'local');
         show('localBots', !inRoom && this.setupMode === 'local');
+        show('localStart', !inRoom && this.setupMode === 'local');
         text('setupTitle', inRoom ? '房间' : '开始对局');
         text('setupOpenLabel', inRoom ? '房间' : '新游戏');
     }
@@ -227,9 +234,28 @@ class GameInterface {
         document.querySelectorAll('#localBots select').forEach(s => { s.value = bots[s.dataset.color] || ''; });
     }
 
+    /** 选定开局局面，写到开局窗口里 */
+    _setStart(start) {
+        this.start = start;
+        const counts = [0, 1, 2, 3].map(c => (start ? start.pieces.filter(p => p[3] === c).length : 10));
+        document.getElementById('startSummary').textContent = !start ? '标准开局'
+            : counts.map((n, c) => n && `${Config.PLAYER_COLORS[c].name} ${n} 子`).filter(Boolean).join('、') + `，${Config.PLAYER_COLORS[start.cp].name}先走`;
+        document.getElementById('resetStartBtn').classList.toggle('hidden', !start);
+        document.querySelectorAll('#localBots select').forEach(s => { s.disabled = !counts[s.dataset.color]; });
+    }
+
+    /** 用摆好的（或回放里的）局面开一局：回到开局窗口选谁来下 */
+    useStart(start, rules) {
+        this._setStart(start);
+        if (rules && this.onlineSession) Object.assign(this.onlineSession.settings, rules);
+        this.setupMode = 'local';
+        this.openSetup();
+    }
+
     /** 续上本地存档：设置窗口让开，直接看棋盘 */
     resumeLocal() {
         this.writeBots(this.gameEngine.bots);
+        this._setStart(this.gameEngine.gameState.start);
         this._setSetupMode('local');
         this.configured = true;
         this.closeSetup();
@@ -239,6 +265,8 @@ class GameInterface {
         const os = window.onlineSession;
         if (os && os.inRoom) await os.leave();
         if (os && os._readSettingsFromUI) os._readSettingsFromUI();
+        const problem = this.start && StartPosition.problem(this.start, os && os.settings.mode);
+        if (problem) { Utils.showMessage(problem, 'warning'); return; }
         this._setSetupMode('local');
         this.configured = true;
         this.gameEngine.startNewGame();

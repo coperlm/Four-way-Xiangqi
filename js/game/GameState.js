@@ -25,6 +25,7 @@ class GameState {
         this.ranking = null;             // 结算排名（从高到低）
         this.isDraw = false;
         this.undoLog = [];               // 悔棋记录（单独记录，不混入 moveHistory）
+        this.start = null;               // 自己摆的开局局面 { pieces, cp }；标准开局为 null
         this.outOfPlay = [];             // 开局即被移除的颜色（如 3 人组队时多余的一方）：不算“出局”
         this.pieceCounts = { 0: 10, 1: 10, 2: 10, 3: 10 };
         this.initializePieces();
@@ -361,8 +362,9 @@ class GameState {
         return true;
     }
 
-    // ================= 序列化（本地存档与联机快照共用） =================
-    serialize() {
+    // ================= 摆好的局面 =================
+    /** 棋盘上的棋子 [[x, y, 种类, 颜色, 朝向或 0]] */
+    pieceList() {
         const pieces = [];
         for (let x = 0; x < Config.BOARD_SIZE; x++) {
             for (let y = 0; y < Config.BOARD_SIZE; y++) {
@@ -370,6 +372,30 @@ class GameState {
                 if (p) pieces.push([x, y, p.type, p.player, p.facing || 0]);
             }
         }
+        return pieces;
+    }
+
+    /** 换成给定的棋子和先走方，其余状态回到未开局。局面是否合理由 StartPosition 检查 */
+    arrange({ pieces, cp }) {
+        this.reset();
+        this.board = this.initializeBoard();
+        this.pieceCounts = { 0: 0, 1: 0, 2: 0, 3: 0 };
+        for (const [x, y, type, player, facing] of pieces) {
+            this.setPiece(x, y, new ChessPiece(type, player, x, y, facing || null));
+            this.pieceCounts[player]++;
+        }
+        this.currentPlayer = cp;
+    }
+
+    /** 从自己摆的局面开局：盘上没有的颜色不上场 */
+    setStart(start) {
+        this.arrange(start);
+        this.start = start;
+        for (let color = 0; color < 4; color++) if (!this.hasKing(color)) this.removeColor(color);
+    }
+
+    // ================= 序列化（本地存档与联机快照共用） =================
+    serialize() {
         return {
             rules: Object.assign({}, this.rules),
             phase: this.gamePhase,
@@ -381,7 +407,8 @@ class GameState {
             elim: this.eliminationOrder.slice(),
             elimLog: this.eliminationLog.map(e => [e.player, e.atMove]),
             out: this.outOfPlay.slice(),
-            pieces,
+            start: this.start || undefined,
+            pieces: this.pieceList(),
             moves: this.moveHistory.map(m => {
                 const c = m.captured;
                 return [m.player, m.piece, m.from.x, m.from.y, m.to.x, m.to.y, m.turn,
@@ -441,7 +468,10 @@ class GameState {
             return { player, atMove };
         });
 
+        need(data.start === undefined || !StartPosition.problem(data.start), 'start');
+
         this.setRules(data.rules);
+        this.start = data.start || null;
         this.board = board;
         this.pieceCounts = pieceCounts;
         this.gamePhase = data.phase;

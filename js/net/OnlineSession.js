@@ -1180,7 +1180,7 @@ class OnlineSession {
         const fresh = d.gameId !== this.gameId;
         // 大快照分片发送，可能晚于后发的动作到达：同一局里不能退回旧序号
         if (!fresh && d.term === this.term && d.seq < this._lastSeq) return;
-        if (fresh && this.gameEngine.replaying) this.gameEngine.replay.exit();
+        if (fresh && this.gameEngine.overlay) this.gameEngine.overlay.exit();
         const previous = this.gameId;
         this.gameId = d.gameId;   // 先换：载入时界面就会按它判断是不是新的一局
         try {

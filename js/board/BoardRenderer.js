@@ -120,7 +120,7 @@ class BoardRenderer {
                 if (cell.piece) { cell.piece.remove(); cell.piece = null; }
                 continue;
             }
-            if (!cell.piece || cell.player !== piece.player || cell.type !== piece.type) {
+            if (!cell.piece || cell.player !== piece.player || cell.type !== piece.type || cell.facing !== piece.facing) {
                 if (cell.piece) {   // 走子落点上原有的棋子就是被吃的那个
                     if (animate) this._leave(cell.piece, 90);
                     else cell.piece.remove();
@@ -128,6 +128,7 @@ class BoardRenderer {
                 cell.piece = this._createPiece(piece);
                 cell.player = piece.player;
                 cell.type = piece.type;
+                cell.facing = piece.facing;
                 cell.el.appendChild(cell.piece);
             }
             // 本地：高亮当前回合方；联机：高亮自己的棋子，轮到自己时再加 my-turn
@@ -148,6 +149,7 @@ class BoardRenderer {
         el.className = 'disc chess-piece';
         el.dataset.player = piece.player;
         el.dataset.type = piece.type;
+        if (piece.facing) el.dataset.facing = piece.facing;   // 摆棋时显示兵的朝向
         el.textContent = piece.getName();
         return el;
     }
@@ -300,7 +302,7 @@ class BoardRenderer {
         if (!cell) return;
         const x = +cell.dataset.x, y = +cell.dataset.y;
         const piece = this.gameState.getPiece(x, y);
-        if (!piece || piece.player !== this.gameState.currentPlayer || !this.isMyTurn()) return;
+        if (!piece || !this._editor && (piece.player !== this.gameState.currentPlayer || !this.isMyTurn())) return;
         this._dragFrom = { x, y };
         this._dragStartPt = { x: e.clientX, y: e.clientY };
         this._dragging = false;
@@ -314,7 +316,8 @@ class BoardRenderer {
         if (!this._dragging) {
             if (Math.hypot(dx, dy) < 6) return;
             this._dragging = true;
-            this.handlePieceSelection(this._dragFrom.x, this._dragFrom.y);
+            if (this._editor) this._editor.pick(this._dragFrom.x, this._dragFrom.y);
+            else this.handlePieceSelection(this._dragFrom.x, this._dragFrom.y);
             this._dragEl = this._cell(this._dragFrom.x, this._dragFrom.y).querySelector('.chess-piece');
             if (this._dragEl) this._dragEl.classList.add('dragging');
         }
@@ -335,6 +338,11 @@ class BoardRenderer {
             this._dragEl.style.transform = '';
             this._dragEl = null;
         }
+        if (this._editor) {   // 拖出棋盘就是拿掉
+            if (cell) this._editor.place(+cell.dataset.x, +cell.dataset.y);
+            else this._editor.remove();
+            return;
+        }
         if (!cell || !this.gameState.selectedPiece) { this.clearSelection(); return; }
         const tx = +cell.dataset.x, ty = +cell.dataset.y;
         if (tx === from.x && ty === from.y) { this.clearSelection(); return; }
@@ -342,8 +350,12 @@ class BoardRenderer {
         this.handleMove(tx, ty);
     }
 
+    /** 正在摆棋时的编辑器 */
+    get _editor() { return this.engine.editor && this.engine.editor.active ? this.engine.editor : null; }
+
     /** 点击/回车某格 */
     activateCell(x, y) {
+        if (this._editor) { this._editor.tap(x, y); return; }
         if (!this.enabled || this.gameState !== this.engine.gameState || this.gameState.gamePhase !== 'playing') return;
         if (!this.isMyTurn()) {
             if (this._premoveEnabled()) { this._handlePremoveClick(x, y); return; }

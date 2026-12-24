@@ -354,6 +354,57 @@ class CDP {
       await p.close();
     }
 
+    // ================= 自己摆棋：点选、拖动、开局对电脑、刷新续局、从回放接着下 =================
+    for (const [name, viewport] of [['电脑', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false }], ['手机', { width: 360, height: 640, deviceScaleFactor: 1, mobile: true }]]) {
+      const p = await newPage(null, BASE, { viewport });
+      const place = async (color, kind, x, y) => { await p.click(`#editorColors [data-player="${color}"]`); await p.click(`#editorBox [data-kind="${kind}"]`); await p.click(`#cell-${x}-${y}`); };
+      const count = 'window.gameInterface.editor.state.pieceList().length';
+      await p.click('#modeLocalBtn');
+      await p.click('#editStartBtn');
+      t(`[摆棋/${name}] 从标准开局开始改`, await p.wait(`${count} === 40 && !document.getElementById("editorBar").classList.contains("hidden")`));
+      await p.click('#editorClearBtn');
+      t(`[摆棋/${name}] 没摆好时不能完成`, await p.eval('document.getElementById("editorDoneBtn").disabled && /至少要摆两方/.test(document.getElementById("editorHint").textContent)'));
+      await place(0, 0, 0, 9);
+      await place(3, 0, 0, 0);
+      const rook = await p.eval('StartPosition.kinds(0).findIndex(k => k.type === "rook")');
+      await place(0, rook, 4, 5);
+      t(`[摆棋/${name}] 摆了三枚`, (await p.eval(count)) === 3 && (await p.eval(PIECES)) === 3);
+      if (!viewport.mobile) {   // 按住拖动；拖出棋盘就是拿掉
+        const at = s => p.eval(`(() => { const r = document.querySelector(${J(s)}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+        const drag = async (from, to) => {
+          await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...from, button: 'left', clickCount: 1 }, p.sid);
+          for (const k of [.5, 1]) await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: from.x + (to.x - from.x) * k, y: from.y + (to.y - from.y) * k, button: 'left', buttons: 1 }, p.sid);
+          await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...to, button: 'left', clickCount: 1 }, p.sid);
+        };
+        await drag(await at('#cell-4-5'), await at('#cell-6-6'));
+        t('[摆棋/电脑] 拖动换位置', await p.eval('!!window.gameInterface.editor.state.getPiece(6, 6) && !window.gameInterface.editor.state.getPiece(4, 5)'));
+        await drag(await at('#cell-6-6'), await at('.topbar__title'));
+        t('[摆棋/电脑] 拖出棋盘就是拿掉', (await p.eval(count)) === 2);
+        await p.click('#editorUndoBtn');
+        await p.click('#editorUndoBtn');
+        t('[摆棋/电脑] 撤销', await p.eval('window.gameInterface.editor.state.getPiece(4, 5).type === "rook"'));
+      }
+      await p.click('#editorDoneBtn');
+      t(`[摆棋/${name}] 回到开局窗口，写明局面`, await p.wait('/红方 2 子、黑方 1 子，红方先走/.test(document.getElementById("startSummary").textContent) && document.querySelector("#localBots [data-color=\\"1\\"]").disabled'));
+      await p.eval('document.querySelector("#localBots [data-color=\\"3\\"]").value = "easy"');
+      await p.click('#startLocalBtn');
+      await p.move(4, 5, 4, 4);
+      t(`[摆棋/${name}] 电脑接着走`, await p.wait('window.gameEngine.gameState.moveHistory.length === 2 && window.gameEngine.gameState.currentPlayer === 0'));
+      await p.reload();
+      await p.wait('!document.getElementById("confirmModal").classList.contains("hidden")');
+      await p.click('#confirmModalOk');
+      t(`[摆棋/${name}] 刷新后续上这一局`, await p.wait('window.gameEngine.gameState.moveHistory.length === 2 && window.gameEngine.gameState.start.pieces.length === 3 && window.gameEngine.gameState.outOfPlay.length === 2'));
+      await p.eval('window.replay.importText(window.replay.exportText()); window.replay.goto(1)');
+      await p.click('#replayPlayBtn');
+      t(`[摆棋/${name}] 从回放的第 1 手接着下`, await p.wait('/黑方先走/.test(document.getElementById("startSummary").textContent) && !document.getElementById("setupModal").classList.contains("hidden")'));
+      await p.click('#resetStartBtn');
+      await p.eval('document.querySelectorAll("#localBots select").forEach(s => { s.value = ""; })');
+      await p.click('#startLocalBtn');
+      t(`[摆棋/${name}] 恢复标准开局`, await p.wait(`${STATE_PIECES} === 40 && window.gameEngine.gameState.start === null && window.gameEngine.gameState.currentPlayer === 0`));
+      t(`[摆棋/${name}] 无页面报错`, p.errors.length === 0, p.errors.slice(0, 3).join(' | '));
+      await p.close();
+    }
+
     // ================= 布局：各尺寸不横向溢出，横屏一屏放下；长昵称不撑破界面 =================
     {
       const p = await newPage();

@@ -223,7 +223,7 @@ run('联机安全测试', async () => {
     c.replay.importText(make({ ...base, moves: [[0, 6, 0, 5], [9, 6, 9, 5]] }));
     c.replay.importText(make({ ...base, moves: [[0, 6, 0, 5], [5, 5, 5, 6]] }));
     c.replay.goto(2);
-    t('导入失败后原回放仍可翻到末尾', c.replay.active && c.replay.moves.length === 2 && !!c.replay.replayState.getPiece(9, 5));
+    t('导入失败后原回放仍可翻到末尾', c.replay.active && c.replay.moves.length === 2 && !!c.replay.state.getPiece(9, 5));
     c.replay.exit();
   }
 });

@@ -26,8 +26,9 @@ class Replay {
         this.eliminations = [];
         this.outOfPlay = [];
         this.rules = null;
+        this.start = null;         // 自己摆的开局局面；标准开局为 null
         this.index = 0;
-        this.replayState = null;
+        this.state = null;         // 画面上显示的局面：回放到的那一手
         this.descriptors = [];
         this.el = null;
     }
@@ -39,7 +40,7 @@ class Replay {
             export: $('exportReplayBtn'), import: $('importReplayBtn'), file: $('importReplayInput'),
             text: $('replayText'), copy: $('replayCopyBtn'), paste: $('replayPasteBtn'),
             controls: $('replayBar'), first: $('replayFirstBtn'), prev: $('replayPrevBtn'), next: $('replayNextBtn'),
-            last: $('replayLastBtn'), exit: $('replayExitBtn'), status: $('replayStatus'), sig: $('replaySig')
+            last: $('replayLastBtn'), play: $('replayPlayBtn'), exit: $('replayExitBtn'), status: $('replayStatus'), sig: $('replaySig')
         };
         const on = (el, type, fn) => { if (el) el.addEventListener(type, fn); };
         on(this.el.export, 'click', () => this.exportFile());
@@ -51,6 +52,7 @@ class Replay {
         on(this.el.prev, 'click', () => this.goto(this.index - 1));
         on(this.el.next, 'click', () => this.goto(this.index + 1));
         on(this.el.last, 'click', () => this.goto(this.moves.length));
+        on(this.el.play, 'click', () => this.playFromHere());
         on(this.el.exit, 'click', () => this.exit());
         const labels = { first: '回到开头', prev: '上一步', next: '下一步', last: '跳到结尾', exit: '退出回放' };
         Object.keys(labels).forEach(k => { if (this.el[k]) this.el[k].setAttribute('aria-label', labels[k]); });
@@ -69,7 +71,8 @@ class Replay {
             g: gs.gamePhase === 'finished' ? 1 : 0,
             moves: gs.moveHistory.map(m => [m.from.x, m.from.y, m.to.x, m.to.y]),
             elim: gs.eliminationLog.map(e => [e.player, e.atMove]),
-            rem: gs.outOfPlay
+            rem: gs.outOfPlay,
+            s: gs.start || undefined
         };
         const body = btoa(JSON.stringify(payload));   // payload 全为 ASCII
         return body + '.' + this._sign(body);
@@ -169,6 +172,7 @@ class Replay {
             rules: { mode: r.m, victory: r.v, friendlyFire: !!r.f },
             eliminations: (obj.elim || []).map(a => ({ player: a[0], atMove: a[1] })),
             outOfPlay: obj.rem || [],
+            start: obj.s || null,
             signature, body
         };
     }
@@ -219,7 +223,8 @@ class Replay {
             && data.eliminations.every(e => color(e.player) && Number.isInteger(e.atMove) && e.atMove >= 0)
             // 每色最多淘汰一次（回放每一手都要扫一遍这张表）
             && new Set(data.eliminations.map(e => e.player)).size === data.eliminations.length
-            && Array.isArray(data.outOfPlay) && data.outOfPlay.every(color);
+            && Array.isArray(data.outOfPlay) && data.outOfPlay.every(color)
+            && (!data.start || !StartPosition.problem(data.start));
         if (!ok) throw new Error('回放数据含非法内容');
     }
 
@@ -227,6 +232,7 @@ class Replay {
     /** 第 index 手之后的局面（按发生顺序叠加走子与淘汰） */
     _stateAt(index, source = this) {
         const gs = new GameState();
+        if (source.start) gs.setStart(source.start);
         gs.setRules(source.rules);
         for (const color of source.outOfPlay) gs.removeColor(color);
         const eliminate = atMove => {
@@ -247,10 +253,12 @@ class Replay {
             moves: data.moves,
             eliminations: data.eliminations || [],
             outOfPlay: data.outOfPlay || [],
-            rules: data.rules || Config.DEFAULT_RULES
+            rules: data.rules || Config.DEFAULT_RULES,
+            start: data.start || null
         };
         // 先全程走一遍：非法数据在此抛出，正在看的回放保持原样
         const descriptors = this._stateAt(source.moves.length, source).moveHistory;
+        if (this.ge.overlay && this.ge.overlay !== this) this.ge.overlay.exit();
         Object.assign(this, source, { descriptors });
         const br = this.ge.boardRenderer;
         br.cancelPremove();
@@ -270,9 +278,9 @@ class Replay {
     goto(index) {
         if (!this.active) return;
         this.index = Math.max(0, Math.min(index, this.moves.length));
-        this.replayState = this._stateAt(this.index);
+        this.state = this._stateAt(this.index);
         const br = this.ge.boardRenderer;
-        br.gameState = this.replayState;
+        br.gameState = this.state;
         br.renderPieces();
         this.ge.updateUI();
         if (this.el && this.el.status) {
@@ -318,6 +326,15 @@ class Replay {
             if (this.el.status) this.el.status.textContent = '';
         }
         Utils.showMessage('已退出回放', 'info');
+    }
+
+    /** 把正在看的这一手当作开局局面，去开局窗口选谁来下 */
+    playFromHere() {
+        const start = StartPosition.of(this.state), { rules } = this;
+        const problem = StartPosition.problem(start, rules.mode);
+        if (problem) { Utils.showMessage(`这一手不能接着下：${problem}`, 'warning'); return; }
+        this.exit();
+        window.gameInterface.useStart(StartPosition.isStandard(start) ? null : start, rules);
     }
 }
 

@@ -22,6 +22,8 @@ const { GameState, ChessPiece } = require(path.join(ROOT, 'js/game/GameState.js'
 global.ChessPiece = ChessPiece;
 global.GameState = GameState;
 global.Notation = require(path.join(ROOT, 'js/ui/Notation.js'));
+global.RuleValidator = require(path.join(ROOT, 'js/game/RuleValidator.js'));
+global.StartPosition = require(path.join(ROOT, 'js/game/StartPosition.js'));
 const Replay = require(path.join(ROOT, 'js/game/Replay.js'));
 
 let pass = 0, fail = 0; const failures = [];
@@ -70,9 +72,9 @@ const SAMPLE = [
   player.enter(d2);
   t('回放进入后可控制到 2 步', player.moves.length === 2 && player.active === true);
   player.goto(1);
-  t('第 1 步：红兵到 (0,5)', !!player.replayState.getPiece(0, 5) && player.replayState.getPiece(0, 6) === null);
+  t('第 1 步：红兵到 (0,5)', !!player.state.getPiece(0, 5) && player.state.getPiece(0, 6) === null);
   player.goto(2);
-  t('第 2 步：绿卒到 (9,5)', !!player.replayState.getPiece(9, 5) && player.replayState.getPiece(9, 6) === null);
+  t('第 2 步：绿卒到 (9,5)', !!player.state.getPiece(9, 5) && player.state.getPiece(9, 6) === null);
   player.exit();
   t('退出回放后恢复实时棋盘', br.gameState === live && player.active === false);
 
@@ -82,9 +84,9 @@ const SAMPLE = [
   const player2 = new Replay(ge);
   player2.enter(d3);
   player2.goto(1);
-  t('淘汰前：绿将仍在', !!player2.replayState.getPiece(9, 9));
+  t('淘汰前：绿将仍在', !!player2.state.getPiece(9, 9));
   player2.goto(2);
-  t('淘汰后：绿方棋子被移除', player2.replayState.getPiece(9, 9) === null && player2.replayState.getPiece(7, 6) === null);
+  t('淘汰后：绿方棋子被移除', player2.state.getPiece(9, 9) === null && player2.state.getPiece(7, 6) === null);
   player2.exit();
 
   let threw = false;
@@ -115,7 +117,7 @@ const SAMPLE = [
     const tampered = mk([[0, 6, 0, 4], [9, 6, 9, 5]]) + '.' + sig2;
     t('单行编码：篡改后验签失败', (await rp.verify(rp.parse(tampered))) === false);
     const p3 = new Replay(ge); p3.enter(d4); p3.goto(2);
-    t('单行编码：回放到第 2 步正确', !!p3.replayState.getPiece(9, 5) && p3.replayState.getPiece(9, 6) === null);
+    t('单行编码：回放到第 2 步正确', !!p3.state.getPiece(9, 5) && p3.state.getPiece(9, 6) === null);
     p3.exit();
   }
 
@@ -127,7 +129,7 @@ const SAMPLE = [
     t('回放带 outOfPlay(rem)', JSON.stringify(d5.outOfPlay) === '[3]', JSON.stringify(d5.outOfPlay));
     const p5 = new Replay(ge); p5.enter(d5); p5.goto(1);
     let black = 0;
-    for (let x = 0; x < 10; x++) for (let y = 0; y < 10; y++) { const q = p5.replayState.board[x][y]; if (q && q.player === 3) black++; }
+    for (let x = 0; x < 10; x++) for (let y = 0; y < 10; y++) { const q = p5.state.board[x][y]; if (q && q.player === 3) black++; }
     t('回放中第 4 色已被移除', black === 0, 'black=' + black);
     p5.exit();
   }
@@ -149,7 +151,7 @@ const SAMPLE = [
     t('导出可被解析且验签通过', exporter.verify(data) === true && data.moves.length === 2);
     const p6 = new Replay(ge); p6.enter(data); p6.goto(2);
     const cells = g => g.board.map(c => c.map(q => (q ? q.type + q.player : '.')).join()).join('|');
-    t('导出往返：末尾局面一致', cells(p6.replayState) === cells(real));
+    t('导出往返：末尾局面一致', cells(p6.state) === cells(real));
     p6.exit();
     t('没有走子时不导出', new Replay({ gameState: new GameState() }).exportText() === null);
   }
