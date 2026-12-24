@@ -21,7 +21,8 @@ if ('serviceWorker' in navigator) {
         });
         document.getElementById('updateNowBtn').addEventListener('click', () => {
             accepted = true;
-            registration.waiting.postMessage('activate');
+            // 为空说明另一个标签页刚同意过，新版正在接管，随后的 controllerchange 会刷新
+            if (registration.waiting) registration.waiting.postMessage('activate');
         });
         document.getElementById('updateLaterBtn').addEventListener('click', () => bar.classList.add('hidden'));
 

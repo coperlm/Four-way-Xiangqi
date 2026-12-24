@@ -46,7 +46,7 @@ async function latestTurn(request) {
   const cache = await caches.open(CACHE_NAME);
   try {
     const res = await fetch(request, { cache: 'no-cache', signal: AbortSignal.timeout(TURN_TIMEOUT_MS) });
-    if (res.status === 200) await cache.put(TURN_URL, res.clone());
+    if (res.status === 200) await cache.put(TURN_URL, res.clone()).catch(() => {});   // 存不下也要把新凭据交给页面
     return res;
   } catch (e) {
     return (await cache.match(TURN_URL)) || Response.error();

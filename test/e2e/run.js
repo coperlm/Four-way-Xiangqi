@@ -155,7 +155,7 @@ class CDP {
       page.wait = async (expr, ms = 8000) => {
         const t0 = Date.now();
         while (Date.now() - t0 < ms) {
-          try { if (await page.eval(`!!(${expr})`)) return true; } catch (e) { /* 页面跳转中 */ }
+          try { if (await page.eval(`(async () => !!(await (${expr})))()`)) return true; } catch (e) { /* 页面跳转中 */ }
           await sleep(60);
         }
         return false;
@@ -465,6 +465,15 @@ class CDP {
       await check();
       t('[更新] 新版装好后提示', await p.wait('!document.getElementById("updateBar").classList.contains("hidden")'));
       t('[更新] 不打断正在下的棋', (await p.eval('window.gameEngine.gameState.moveHistory.length')) === 1);
+      // 设置弹窗开着时，键盘也要够得到浮在上面的提示，但仍不能跑到弹窗后面
+      await p.eval('window.gameInterface.openSetup()');
+      const focused = [];
+      for (let i = 0; i < 16; i++) {
+        for (const type of ['rawKeyDown', 'keyUp']) await cdp.send('Input.dispatchKeyEvent', { type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 }, p.sid);
+        focused.push(await p.eval('(n => n.closest("#updateBar") ? n.id : n.closest("#setupModal") ? "modal" : "outside " + (n.id || n.tagName))(document.activeElement)'));
+      }
+      t('[更新] 弹窗打开时 Tab 能到提示按钮且不出圈', ['updateNowBtn', 'updateLaterBtn', 'modal'].every(k => focused.includes(k))
+        && !focused.some(k => k.startsWith('outside')), focused.join());
       await p.click('#updateNowBtn');
       t('[更新] 点刷新后换成新版', await p.wait('document.getElementById("appVersion").textContent === "v99.0.0"'));
       t('[更新] 刷新后仍可续局', await p.wait('!document.getElementById("confirmModal").classList.contains("hidden")'));

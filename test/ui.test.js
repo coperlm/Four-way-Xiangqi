@@ -209,7 +209,7 @@ const TURN = 'js/net/turn.json';
 /** @param {{build?:string|null, stores?:Map}} [options] build 为 null 时跑未经构建的源码；stores 用来模拟升级 */
 function worker({ build = 'b1', stores = new Map() } = {}) {
     const abs = u => new URL(typeof u === 'string' ? u : u.url, SCOPE).href;
-    const net = { online: true, missing: new Set(), requests: [] };
+    const net = { online: true, full: false, missing: new Set(), requests: [] };
     const fetch = async req => {
         const url = abs(req);
         net.requests.push(url);
@@ -237,7 +237,10 @@ function worker({ build = 'b1', stores = new Map() } = {}) {
                 if (all.some(r => !r.ok)) throw new TypeError('addAll failed');
                 list.forEach((req, i) => store.set(abs(req), all[i]));
             },
-            put: async (req, res) => { store.set(abs(req), res); },
+            put: async (req, res) => {
+                if (net.full) throw new Error('QuotaExceededError');
+                store.set(abs(req), res);
+            },
             match: async req => store.get(abs(req))
         };
     };
@@ -302,7 +305,13 @@ test('中继凭据总是取最新的，取不到才用上一份', async () => {
     w.net.missing.add(w.abs(TURN));
     assert.strictEqual((await w.get(TURN)).status, 404);
     w.net.online = false;
-    assert.strictEqual((await w.get(TURN)).status, 200, '404 不能顶掉上一份');
+    const stored = await w.get(TURN);
+    assert.strictEqual(stored.status, 200, '404 不能顶掉上一份');
+
+    Object.assign(w.net, { online: true, full: true });
+    w.net.missing.clear();
+    const latest = await w.get(TURN);
+    assert.ok(latest.status === 200 && latest !== stored, '存储写满时也要用刚取到的凭据');
 });
 
 test('更新：换下网络优先的旧版立即接管；之后的新版等用户点刷新', async () => {

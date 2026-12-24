@@ -89,15 +89,16 @@ class GameInterface {
         return top;
     }
 
+    /** Tab 只在弹窗内循环；浮在弹窗之上的“有新版本”提示显示时也算在内 */
     _trapTab(e, d) {
-        const items = [...d.querySelectorAll('button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])')]
+        e.preventDefault();
+        const items = [d, document.getElementById('updateBar')]
+            .flatMap(box => [...box.querySelectorAll('button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])')])
             .filter(n => !n.disabled && n.getClientRects().length);
-        if (!items.length) { e.preventDefault(); return; }
-        const first = items[0], last = items[items.length - 1];
+        if (!items.length) return;
         const at = items.indexOf(document.activeElement);
-        if (at < 0) { e.preventDefault(); (e.shiftKey ? last : first).focus(); }
-        else if (e.shiftKey && at === 0) { e.preventDefault(); last.focus(); }
-        else if (!e.shiftKey && at === items.length - 1) { e.preventDefault(); first.focus(); }
+        const next = e.shiftKey ? (at < 0 ? items.length : at) - 1 : at + 1;
+        items[(next + items.length) % items.length].focus();
     }
 
     // ================= 弹窗：设置 / 联机 / 记录 / 规则 =================
