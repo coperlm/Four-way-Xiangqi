@@ -202,6 +202,17 @@ class CDP {
       t('[设置] 显示当前版本', await p.wait('document.getElementById("settingsVersion").textContent === "v" + ' + J(require('../../package.json').version)));
       const jump = await boardJump(p);
       t('[加载] 桌面：棋盘出现时页面不跳动', jump < 1, jump);
+      // 深色模式：没选过时跟随系统，选过之后以选的为准
+      const system = value => cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value }] }, p.sid);
+      const theme = 'document.documentElement.getAttribute("data-theme")';
+      await system('dark');
+      t('[主题] 系统切到深色时跟着变', await p.wait(`${theme} === "dark" && document.getElementById("settingDark").checked`));
+      await p.reload();
+      t('[主题] 刷新后仍跟随系统', (await p.eval(theme)) === 'dark');
+      await p.eval('document.getElementById("settingDark").click()');
+      await p.reload();
+      t('[主题] 自己选了浅色就不再跟随', (await p.eval(theme)) !== 'dark' && !(await p.eval('document.getElementById("settingDark").checked')));
+      await system('light');
       await startLocal(p);
       await p.move(0, 6, 0, 5);
       t('[本地] 真实点击走子', (await p.eval('window.gameEngine.gameState.moveHistory.length')) === 1);

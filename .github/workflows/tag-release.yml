@@ -60,7 +60,10 @@ jobs:
           if [ -n "$PREV" ]; then RANGE="$PREV..$TAG"; else RANGE="$TAG"; fi
           BODY=$(git log "$RANGE" --no-merges --pretty=format:"- %s (%h)")
           [ -n "$BODY" ] || BODY="- （本次无新提交）"
+          # 大版本可以手写说明，放在提交记录前面
+          NOTES=".github/release-notes/$TAG.md"
           {
+            if [ -f "$NOTES" ]; then cat "$NOTES"; printf '\n'; fi
             printf '## 更新日志\n\n%s\n\n' "$BODY"
             if [ -n "$PREV" ]; then
               printf '**Full Changelog**: %s/%s/compare/%s...%s\n' \
