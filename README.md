@@ -78,7 +78,7 @@ vendor/trystero.nostr.iife.js  # 打包后的 Trystero（无需 CDN，首次联�
 server.js                  # 局域网静态服务器（可选）
 tools/runtime-assets.js    # 运行时资源清单（服务器与构建脚本共用）
 tools/stage-site.js        # 构建 .site/（合并压缩、写缓存清单、校验引用完整）
-tools/inject-ice.js        # 构建时把 TURN 凭据写成 js/net/turn.json，可每次换成新的限时凭据
+tools/inject-ice.js        # 构建时把 TURN 凭据写成 js/net/turn.json，并校验格式
 tools/build-vendor.js      # 重建 vendor/trystero.nostr.iife.js（版本已锁定，含时钟校正补丁）
 tools/check-relays.js      # 检查联机信令中继是否可用
 test/                      # Node 测试 + test/e2e/ 真浏览器多端测试
@@ -140,13 +140,9 @@ pyftsubset LXGWWenKai-Medium.ttf --flavor=woff2 --layout-features= --no-hinting 
 
 `serve` / `e2e` 会自动生成 `js/net/turn.json`；来源格式不对会直接报错退出。
 
-网页要连中继就必须拿到凭据，所以它对任何访问者都可见，藏不住。被抄走的后果是中继流量被别人用掉；看不到对局内容（全程端到端加密），也动不了 Metered 账号。能做的是让它定期作废：
+网页要连中继就必须拿到凭据，所以它对任何访问者都可见，藏不住。被抄走的后果是中继流量被别人用掉；看不到对局内容（全程端到端加密），也动不了 Metered 账号。用量异常时到 Metered 控制台新建一份凭据、更新 `CHESS4P_TURN_JSON` 并重新部署，再删掉旧的。
 
-1. Metered 控制台 → Developers，复制域名（`yourapp.metered.live`）和 Secret key。
-2. GitHub 仓库 → Settings → Secrets and variables → Actions：新建**变量** `METERED_DOMAIN`，新建 **Secret** `METERED_SECRET_KEY`。Secret key 能管理整个账号，只能放在 Secret 里。
-3. 手动运行一次 `Deploy to GitHub Pages`。成功后联机试一局，再到 Metered 控制台删掉原来那份长期凭据（`CHESS4P_TURN_JSON` 要留着，中继地址取自它）。
-
-之后每次部署、以及每周一次的 `Rotate TURN credential` 都会换上一份 30 天有效的新凭据。换凭据失败时部署会停下，线上仍是上一份。本账期已用的中继流量会写在部署日志的「注入 TURN 凭据」一步里。仓库连续 60 天没有动静时 GitHub 会停掉定时任务，需要到 Actions 页面重新启用，否则凭据到期后跨网络联机会连不上。
+列表里要有 `?transport=tcp` 或 `turns:` 地址：网页只用这两种中继（UDP 中继丢包时落子会卡几秒），只有 UDP 地址时才用 UDP。
 
 ### 发版
 

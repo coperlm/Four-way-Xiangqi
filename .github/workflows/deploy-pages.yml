@@ -51,13 +51,7 @@ jobs:
       - name: 注入 TURN 凭据
         env:
           CHESS4P_TURN_JSON: ${{ secrets.CHESS4P_TURN_JSON }}
-          METERED_DOMAIN: ${{ vars.METERED_DOMAIN }}
-          METERED_SECRET_KEY: ${{ secrets.METERED_SECRET_KEY }}
         run: node tools/inject-ice.js
-      # 新凭据最多要 2 分钟才在 Metered 各节点生效，生效前不能换到线上
-      - name: 等新凭据生效
-        if: vars.METERED_DOMAIN != ''
-        run: sleep 120
       # 合并压缩脚本，只发布运行需要的文件
       - name: 构建站点产物
         run: node tools/stage-site.js

@@ -25,7 +25,7 @@ function tempCopy(t, entries) {
 
 const run = (dir, script, env = {}) => spawnSync(process.execPath, [path.join(dir, script)], {
   encoding: 'utf8',
-  env: { ...process.env, CHESS4P_TURN_JSON: '', METERED_DOMAIN: '', METERED_SECRET_KEY: '', ...env }
+  env: { ...process.env, CHESS4P_TURN_JSON: '', ...env }
 });
 
 // ---- inject-ice ----
@@ -113,55 +113,6 @@ test('inject-ice：没有来源时写空列表，不把旧凭据带进发布产�
   const res = run(s.dir, 'tools/inject-ice.js');
   assert.strictEqual(res.status, 0, res.stderr);
   assert.deepStrictEqual(s.injected(), []);
-});
-
-test('inject-ice：配置账号密钥后换成新建的限时凭据，密钥不进产物也不打印', t => {
-  const s = injectSetup(t);
-  const stub = path.join(s.dir, 'stub.cjs');
-  let usage = `return { ok: true, json: async () => ({ quotaInGB: 20, usageInGB: 0.5 }) };`;
-  const rotate = (reply, env = {}) => {
-    fs.writeFileSync(stub, `globalThis.fetch = async (url, options) => {
-      if (url.includes('/current_usage')) { ${usage} }
-      require('fs').writeFileSync(${JSON.stringify(path.join(s.dir, 'call.json'))}, JSON.stringify({ url, body: JSON.parse(options.body) }));
-      ${reply}
-    };`);
-    return run(s.dir, 'tools/inject-ice.js', {
-      NODE_OPTIONS: `--require ${stub}`, CHESS4P_TURN_JSON: JSON.stringify(SERVERS),
-      METERED_DOMAIN: 'demo.metered.live', METERED_SECRET_KEY: 'account-key', ...env
-    });
-  };
-  const ok = `return { ok: true, status: 200, json: async () => ({ username: 'fresh', password: 'new-pass' }) };`;
-
-  let res = rotate(ok);
-  assert.strictEqual(res.status, 0, res.stderr);
-  assert.deepStrictEqual(s.injected(), [SERVERS[0], { urls: SERVERS[1].urls, username: 'fresh', credential: 'new-pass' }]);
-  const call = JSON.parse(fs.readFileSync(path.join(s.dir, 'call.json'), 'utf8'));
-  assert.strictEqual(call.url, 'https://demo.metered.live/api/v1/turn/credential?secretKey=account-key');
-  assert.ok(call.body.expiryInSeconds > 0);
-  assert.ok(!(res.stdout + res.stderr + fs.readFileSync(s.out, 'utf8')).includes('account-key'));
-  assert.match(res.stdout, /已用 0\.5 GB，额度 20 GB/);
-
-  // 用量只是参考：查不到也照常部署，且不泄露带密钥的地址
-  usage = `throw new TypeError('failed ' + url);`;
-  res = rotate(ok);
-  assert.strictEqual(res.status, 0, res.stderr);
-  assert.ok(!(res.stdout + res.stderr).includes('account-key'));
-
-  // 换不成就让部署失败（线上保留上一份），不能悄悄退回长期凭据
-  fs.rmSync(s.out);
-  const failures = {
-    接口拒绝: [`return { ok: false, status: 400, json: async () => ({ message: 'api not available under free plan' }) };`],
-    网络失败: [`throw new TypeError('failed ' + url);`],
-    只配了域名: [ok, { METERED_SECRET_KEY: '' }],
-    域名不对: [ok, { METERED_DOMAIN: 'evil.example' }],
-    没有地址模板: [ok, { CHESS4P_TURN_JSON: '' }]
-  };
-  for (const [name, args] of Object.entries(failures)) {
-    res = rotate(...args);
-    assert.strictEqual(res.status, 1, name);
-    assert.ok(!fs.existsSync(s.out), name);
-    assert.ok(!(res.stdout + res.stderr).includes('account-key'), name);
-  }
 });
 
 // ---- 版本号 ----
