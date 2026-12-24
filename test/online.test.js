@@ -611,6 +611,28 @@ run('联机协议测试', async () => {
     await leaveAll([c]);
   }
 
+  // ===== 中继凭据：每次进房取最新的，取不到就沿用上一份 =====
+  {
+    const c = client('turn');
+    const realFetch = global.fetch;
+    const relay = name => ({ urls: 'turn:relay.example:443', username: name, credential: 'c' });
+    const used = () => net.entry(c.session.selfId).config.rtcConfig.iceServers.filter(s => s.username).map(s => s.username).join();
+    net.setClockOffset = () => {};
+    const seen = [];
+    for (const answer of [async () => [relay('day1')], async () => [relay('day2')], async () => { throw new SyntaxError('404 页面'); }]) {
+      global.fetch = async () => ({ headers: { get: () => null }, json: answer });
+      c.session.create();
+      await settle();
+      seen.push(used());
+    }
+    global.fetch = realFetch;
+    delete net.setClockOffset;
+    t('每次进房用最新的中继凭据，取不到时沿用上一份', seen.join('|') === 'day1|day2|day2', seen.join('|'));
+    t('有中继时识别为已配置 TURN', Config.hasTurnServer());
+    Config.turnServers = [];
+    await leaveAll([c]);
+  }
+
   // ===== 预备走子：只选了棋子就轮到自己 → 转成普通选中；会送将 → 取消 =====
   {
     const { host, guests, all } = await table(4);

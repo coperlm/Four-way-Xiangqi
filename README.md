@@ -47,7 +47,7 @@
 ```
 index.html                 # 页面 + 弹窗
 manifest.json              # PWA 清单
-service-worker.js          # 离线缓存
+service-worker.js          # 整包缓存、离线可用、新版本提示后更新
 styles/style.css           # 全部样式（主题/棋盘/弹窗/响应式）
 js/
   boot.js                  # 最先执行：提前应用深色模式
@@ -56,7 +56,6 @@ js/
   utils/sha256.js          # SHA-256
   utils/Sound.js           # 音效
   utils/GameStatePersistence.js  # 本地存档（含规则）
-  utils/ice-secrets.js     # TURN 凭据（构建时生成，不入库）
   board/CoordinateMapper.js  # 坐标换算
   board/PieceManager.js    # 棋子管理
   board/BoardRenderer.js   # 棋盘渲染与交互
@@ -64,6 +63,7 @@ js/
   game/RuleValidator.js    # 走法合法性
   game/GameEngine.js       # 流程编排（UI/胜负/历史）
   game/Replay.js           # 回放导出/导入/校验
+  net/turn.json            # TURN 凭据（构建时生成，不入库）
   net/protocol.js          # 联机消息协议
   net/OnlineView.js        # 联机界面
   net/OnlineSession.js     # 联机（Trystero P2P，房主权威）
@@ -74,9 +74,9 @@ js/
   pwa.js                   # Service Worker 注册与“安装到桌面”
 vendor/trystero.nostr.iife.js  # 打包后的 Trystero（无需 CDN，首次联机时加载）
 server.js                  # 局域网静态服务器（可选）
-tools/runtime-assets.js    # 运行时资源清单（服务器与暂存脚本共用）
-tools/stage-site.js        # 生成 .site/（Pages 只发布运行需要的文件 + 引用完整性校验）
-tools/inject-ice.js        # 构建时把 TURN 凭据写成 js/utils/ice-secrets.js
+tools/runtime-assets.js    # 运行时资源清单（服务器与构建脚本共用）
+tools/stage-site.js        # 构建 .site/（合并压缩、写缓存清单、校验引用完整）
+tools/inject-ice.js        # 构建时把 TURN 凭据写成 js/net/turn.json，可每次换成新的限时凭据
 tools/build-vendor.js      # 重建 vendor/trystero.nostr.iife.js（版本已锁定，含时钟校正补丁）
 tools/check-relays.js      # 检查联机信令中继是否可用
 test/                      # Node 测试 + test/e2e/ 真浏览器多端测试
@@ -106,7 +106,11 @@ npm test               # Node 测试
 npm run e2e            # 真浏览器多端测试（需要 Chromium，可用 CHROME=/path/to/chrome 指定）
 npm run e2e:p2p        # 同上，但走真实联机库 + WebRTC（信令用本机测试中继，不连公网）
 npm run check:relays   # 检查联机用的公共中继是否还能转发（会连公网）
+npm run stage:site     # 构建线上产物到 .site/（先跑一次 npm run inject:ice）
+SITE_ROOT=.site npm run e2e   # 用构建产物跑真浏览器测试，并加测缓存与更新
 ```
+
+`serve` 直接跑源码，不缓存，改完刷新即可。新增页面脚本时在 `index.html` 里加一行 `<script defer>`，构建会按顺序合并。
 
 `serve` 也能让同一局域网的手机访问，但 `http://` 的局域网地址不是安全上下文，**那样打开时无法联机**（需要 HTTPS 或 `localhost`）。
 
@@ -114,14 +118,22 @@ npm run check:relays   # 检查联机用的公共中继是否还能转发（会�
 
 玩家通过公共 nostr 中继互相找到对方，列表在 `js/utils/Config.js` 的 `RELAYS`。公共中继会陆续停运，联机变慢或找不到房主时先跑 `npm run check:relays`；候选中继可以直接跟在后面测试：`npm run check:relays -- wss://…`。替换时保留几个旧的，新旧页面才能互通。
 
-### TURN 中继凭据（可选）
+### TURN 中继凭据
 
 不配置时只用 STUN，部分跨运营商网络会连不上。凭据是一个 ICE 服务器数组，来源二选一（环境变量优先）：
 
 - 环境变量 / GitHub Secret `CHESS4P_TURN_JSON`：`[{"urls":"turn:host:443","username":"…","credential":"…"}]`
 - 仓库根目录的 `Metered.txt`：Metered 控制台给的 snippet 原样保存（已在 `.gitignore`）
 
-`serve` / `e2e` 会自动生成 `js/utils/ice-secrets.js`；来源格式不对会直接报错退出。注意凭据会随网页发布，任何人都能看到，介意的话请使用会过期的临时凭据。
+`serve` / `e2e` 会自动生成 `js/net/turn.json`；来源格式不对会直接报错退出。
+
+网页要连中继就必须拿到凭据，所以它对任何访问者都可见，藏不住。被抄走的后果是中继流量被别人用掉；看不到对局内容（全程端到端加密），也动不了 Metered 账号。能做的是让它定期作废：
+
+1. Metered 控制台 → Developers，复制域名（`yourapp.metered.live`）和 Secret key。
+2. GitHub 仓库 → Settings → Secrets and variables → Actions：新建**变量** `METERED_DOMAIN`，新建 **Secret** `METERED_SECRET_KEY`。Secret key 能管理整个账号，只能放在 Secret 里。
+3. 手动运行一次 `Deploy to GitHub Pages`。成功后联机试一局，再到 Metered 控制台删掉原来那份长期凭据（`CHESS4P_TURN_JSON` 要留着，中继地址取自它）。
+
+之后每次部署、以及每周一次的 `Rotate TURN credential` 都会换上一份 30 天有效的新凭据。换凭据失败时部署会停下，线上仍是上一份。仓库连续 60 天没有动静时 GitHub 会停掉定时任务，需要到 Actions 页面重新启用，否则凭据到期后跨网络联机会连不上。
 
 ### 发版
 
