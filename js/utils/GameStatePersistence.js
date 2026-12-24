@@ -81,6 +81,16 @@ class GameStatePersistence {
         }
     }
 
+    /** 刚下完的一局（回放文本）：刷新或关掉页面后还能在「记录」里看 */
+    saveLast(text) {
+        try { localStorage.setItem(this.storageKey + '_last', text); }
+        catch (error) { console.error('Failed to save last game:', error); }
+    }
+
+    loadLast() {
+        try { return localStorage.getItem(this.storageKey + '_last'); } catch (error) { return null; }
+    }
+
     clearSavedState() {
         try { localStorage.removeItem(this.storageKey); }
         catch (error) { console.error('Failed to clear saved state:', error); }

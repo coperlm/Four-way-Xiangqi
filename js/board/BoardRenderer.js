@@ -167,6 +167,12 @@ class BoardRenderer {
         if (last) {
             mark(last.from.x, last.from.y, 'last-move-from');
             mark(last.to.x, last.to.y, 'last-move-to');
+            // 这一轮里别家刚走的几步也淡淡标出来：对电脑时三家会连着走
+            const others = Math.max(1, [0, 1, 2, 3].filter(c => gs.hasKing(c)).length - 1);
+            for (const { player, to } of gs.moveHistory.slice(-others, -1)) {
+                const piece = gs.getPiece(to.x, to.y);
+                if (piece && piece.player === player) mark(to.x, to.y, 'recent-move');
+            }
         }
 
         if (gs === this.engine.gameState && gs.gamePhase === 'playing') {
@@ -281,6 +287,7 @@ class BoardRenderer {
 
     /** 方向键移动焦点，回车/空格等同点击 */
     _onKey(e) {
+        if (this.engine.overlay && !this._editor) return;   // 看回放时方向键用来翻页
         const step = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
         const { x, y } = this._cursor;
         if (step) {
@@ -384,7 +391,9 @@ class BoardRenderer {
                 return;
             }
         }
-        if (this.gameState.selectPiece(x, y)) this.refreshMarks();
+        if (!this.gameState.selectPiece(x, y)) return;
+        this.refreshMarks();
+        if (!this.gameState.possibleMoves.length) Utils.showMessage(`${piece.getName()}现在没有能走的位置`, 'info');
     }
 
     handleMove(x, y) {

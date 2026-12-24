@@ -6,6 +6,7 @@ class OnlineView {
         this.el = null;
         this.unread = 0;
         this._drawDone = null;
+        this.NAME_KEY = 'chess4p_name';
     }
 
     init() {
@@ -25,7 +26,11 @@ class OnlineView {
         on(this.el.mode, 'change', settingsChanged);
         on(this.el.victory, 'change', settingsChanged);
         on(this.el.ff, 'change', settingsChanged);
-        on(this.el.name, 'change', () => s.rename(this.el.name.value));
+        on(this.el.name, 'change', () => {
+            s.rename(this.el.name.value);
+            try { localStorage.setItem(this.NAME_KEY, this.typedName()); } catch (e) { /* 存储不可用 */ }
+        });
+        try { this.el.name.value = localStorage.getItem(this.NAME_KEY) || ''; } catch (e) { /* 存储不可用 */ }
         on(this.el.create, 'click', () => s.create());
         on(this.el.invite, 'click', () => this.invite());
         if (this.el.invite && this._canShare()) this.el.invite.querySelector('span').textContent = '邀请朋友';
@@ -34,7 +39,7 @@ class OnlineView {
         on(this.el.start, 'click', () => s.startMatch());
         on(this.el.fillBots, 'click', () => s.fillBots());
         on(this.el.botLevel, 'change', () => s.setBotLevel(this.el.botLevel.value));
-        on(this.el.leave, 'click', () => s.leave());
+        on(this.el.leave, 'click', () => this.leave());
         on(this.el.retry, 'click', () => s.retryConnect());
         for (const type of ['pointerdown', 'keydown', 'wheel']) document.addEventListener(type, () => s.touch(), { passive: true });
         this._wireChat();
@@ -168,6 +173,16 @@ class OnlineView {
     notify(text) {
         Utils.showMessage(text, 'info');
         this.setStatus(text, 'ok');
+    }
+
+    /** 还在局里时先问一句：误点一下，座位就交给电脑了 */
+    async leave() {
+        const s = this.session, gs = s.gameEngine.gameState;
+        if (s.inProgress() && s.myColors.some(c => gs.hasKing(c))) {
+            const question = s.isHost && !s.heir() ? '没有别人能接着当房主，离开后这一局就没了。' : '离开后由电脑替你下。用同一个房间号可以回来接着下。';
+            if (!await Utils.confirmModal(question, '离开', '接着下')) return;
+        }
+        s.leave();
     }
 
     /** 手机上用系统分享；电脑的系统分享不好用，还是复制链接 */

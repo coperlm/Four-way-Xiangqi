@@ -556,19 +556,23 @@ class OnlineSession {
         await closed;
     }
 
+    /** 房主离开时由谁接任：优先还在下的人，其次是已出局的，最后才是观战的 */
+    heir() {
+        const rank = p => (!p.colors.length ? 0 : this._eliminated(p.colors) ? 1 : 2);
+        return this.participants.filter(p => p.key !== this.key && this._canInherit.has(p.id)).sort((a, b) => rank(b) - rank(a))[0] || null;
+    }
+
     /** 主动离开前交代一声：玩家请房主安排电脑代下，房主指定谁接任 */
     _farewell() {
         if (!this.isHost) {
             if (this.roster) this.actIntent.send({ kind: 'leave' }, { target: this.hostId });
             return;
         }
-        // 优先交给还在下的人，其次是已出局的，最后才是观战的
-        const rank = p => (!p.colors.length ? 0 : this._eliminated(p.colors) ? 1 : 2);
-        const heir = this.participants.filter(p => p.key !== this.key && this._canInherit.has(p.id)).sort((a, b) => rank(b) - rank(a))[0];
+        const heir = this.heir();
         if (!heir) return;
         const me = this._byKey(this.key);
         this._voidDraw();
-        if (this.inProgress() && rank(me) === 2) this._standIn(me);
+        if (this.inProgress() && me.colors.length && !this._eliminated(me.colors)) this._standIn(me);
         else if (!this.started || !me.colors.length) this.participants = this.participants.filter(p => p !== me);
         this._sendRoster();
         this.actYield.send({ to: heir.id, key: heir.key, leaving: true });

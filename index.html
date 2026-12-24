@@ -144,6 +144,7 @@
                 <button id="replayPrevBtn" class="btn"><svg class="ico"><use href="#i-prev"/></svg></button>
                 <button id="replayNextBtn" class="btn"><svg class="ico"><use href="#i-next"/></svg></button>
                 <button id="replayLastBtn" class="btn"><svg class="ico"><use href="#i-last"/></svg></button>
+                <button id="replayAutoBtn" class="btn">播放</button>
                 <button id="replayPlayBtn" class="btn">从这里接着下</button>
                 <button id="replayExitBtn" class="btn btn--primary">退出</button>
             </div>
@@ -405,7 +406,9 @@
                 </ul>
                 <h4>记录与回放</h4>
                 <ul>
-                    <li>「记录」里可以把对局导出成 <code>.xq4</code> 文件，或复制成一段文本；导入后可以逐手查看。</li>
+                    <li>下完后点「回放本局」逐手查看。关掉页面也没关系，「记录」里会留着最近下完的一局。</li>
+                    <li>「记录」里可以把对局导出成 <code>.xq4</code> 文件，或复制成一段文本，发给朋友导入。</li>
+                    <li>看回放时可以自动播放，电脑上也能按左右方向键。</li>
                     <li>内容若被改动过，校验会失败并拒绝导入。</li>
                 </ul>
             </div>
@@ -504,6 +507,9 @@
                 <button id="exportReplayBtn" class="btn btn--primary">导出文件</button>
                 <button id="importReplayBtn" class="btn">导入文件</button>
             </div>
+            <div class="row">
+                <button id="lastGameBtn" class="btn hidden">回放上一局</button>
+            </div>
             <input id="importReplayInput" type="file" class="hidden">
             <label class="field-label" for="replayText">或者用文本分享</label>
             <textarea id="replayText" class="input" rows="3" placeholder="复制出去分享，或把收到的文本粘贴到这里" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
@@ -523,7 +529,7 @@
             <div id="resultBody"></div>
             <p id="resultWaiting" class="result__stats hidden">等房主开下一局</p>
             <div class="modal-actions">
-                <button id="resultReplayBtn" class="btn">查看记录</button>
+                <button id="resultReplayBtn" class="btn">回放本局</button>
                 <button id="resultAgainBtn" class="btn btn--primary"><svg class="ico"><use href="#i-again"/></svg><span>再来一局</span></button>
             </div>
         </div>

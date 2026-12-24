@@ -225,6 +225,10 @@ main{ display:contents; }
   background:var(--m) 0 0/var(--l) var(--w), var(--m) 0 0/var(--w) var(--l), var(--m) 100% 0/var(--l) var(--w), var(--m) 100% 0/var(--w) var(--l),
     var(--m) 0 100%/var(--l) var(--w), var(--m) 0 100%/var(--w) var(--l), var(--m) 100% 100%/var(--l) var(--w), var(--m) 100% 100%/var(--w) var(--l);
   background-repeat:no-repeat; }
+/* 同一轮里稍早的几步：落点两角的淡括号 */
+.chess-cell.recent-move::before{ content:""; position:absolute; inset:1px; z-index:11; pointer-events:none; opacity:.6;
+  --w:max(1.5px, calc(var(--cell) * .025)); --l:18%; --m:linear-gradient(var(--mark) 0 0);
+  background:var(--m) 0 0/var(--l) var(--w), var(--m) 0 0/var(--w) var(--l), var(--m) 100% 100%/var(--l) var(--w), var(--m) 100% 100%/var(--w) var(--l); background-repeat:no-repeat; }
 /* 预备走子：紫色虚线框 */
 .chess-cell.premove-from, .chess-cell.premove-to{ outline:2px dashed #7c4ddb; outline-offset:-2px; border-radius:8px; background:rgba(124,77,219,.24); }
 html[data-theme="dark"] .chess-cell:is(.premove-from, .premove-to){ outline-color:#c4a8ff; }
@@ -261,7 +265,8 @@ html[data-theme="dark"] .chess-cell:is(.premove-from, .premove-to){ outline-colo
 @media not all and (min-width:900px) and (min-height:521px){
   .seat{ grid-template-areas:"badge main main" "badge info lost"; grid-template-columns:auto auto minmax(0,1fr); }
   .seat__lost{ grid-area:lost; font-size:.75rem; opacity:.85; }
-  .seat__team{ display:none; }
+  .seat:not(.seat--mate) .seat__team{ display:none; }   /* 位置小，只留最要紧的“队友” */
+  .seat__team::after{ content:" ·"; }
 }
 .seat--active{ box-shadow:var(--shadow), inset 0 0 0 2px var(--turn), 0 0 14px -2px var(--turn); }
 .seat--active.seat--mine{ box-shadow:var(--shadow), inset 0 0 0 2px var(--mine), 0 0 14px -2px var(--mine); }
@@ -300,11 +305,11 @@ html[data-theme="dark"] .chess-cell:is(.premove-from, .premove-to){ outline-colo
 
 /* 回放、摆棋时取代操作按钮，所以不会挡住棋盘和走法列表 */
 .side:has(:is(#replayBar, #editorBar):not(.hidden)) .actions{ display:none; }
-.replay-bar{ display:grid; grid-template-columns:repeat(4, 1fr); gap:6px; }
-.replay-bar .btn:not(:has(.ico)){ grid-column:span 2; }
-.replay-bar .btn{ padding-inline:.2rem; }
+.replay-bar{ display:grid; grid-template-columns:repeat(12, 1fr); gap:6px; }
+.replay-bar .btn{ grid-column:span 3; padding-inline:.2rem; }
+#replayPlayBtn{ grid-column:span 6; }
 .replay-bar__status{ grid-column:1 / -1; font-size:.8125rem; color:var(--muted); text-align:center; font-variant-numeric:tabular-nums; }
-@media (orientation:landscape){ .replay-bar .btn:not(:has(.ico)){ grid-column:1 / -1; } }
+@media (orientation:landscape){ .replay-bar{ column-gap:4px; } #replayAutoBtn, #replayExitBtn{ grid-column:span 6; } #replayPlayBtn{ grid-column:1 / -1; order:1; } }
 
 /* ===================== 摆棋 ===================== */
 .editor{ gap:8px; flex:none; }
@@ -396,6 +401,8 @@ body:has(#editorBar:not(.hidden)) .disc[data-facing="right"]::before{ content:"�
 .modal-actions{ display:flex; gap:10px; margin-top:1.1rem; }
 .modal-actions .btn, .row .btn{ flex:1; }
 .modal-actions:not(:has(> :not(.hidden))){ display:none; }
+/* 开局窗口在矮屏上放不下：开始按钮一直贴在底部 */
+#setupModal .modal-actions{ position:sticky; bottom:-1.25rem; z-index:1; margin:1.1rem -1.25rem -1.25rem; padding:.7rem 1.25rem 1.1rem; background:var(--surface); border-top:1px solid var(--line); }
 .row{ display:flex; gap:10px; margin-top:.7rem; }
 .row:not(:has(> :not(.hidden))){ display:none; }
 .join-row{ display:flex; gap:8px; margin-top:.7rem; }
@@ -458,6 +465,8 @@ code{ padding:0 .3rem; border-radius:4px; background:var(--surface-2); font-fami
 .result .modal-x{ position:absolute; top:12px; right:16px; }
 .result::before{ content:""; position:absolute; inset:0 0 auto; height:7px; background:var(--win, var(--primary)); }
 .result__title{ font:400 2.1rem/1.2 var(--kai); -webkit-text-stroke:.015em currentColor; }
+.result__mine{ margin-top:.2rem; font-size:1.125rem; font-weight:700; }
+.result__mine:empty{ display:none; }
 .ranking{ display:grid; grid-template-columns:minmax(0,1fr); gap:6px; margin-top:1rem; padding:0; list-style:none; }
 .ranking li{ display:flex; align-items:center; gap:10px; padding:.45rem .8rem; border-radius:var(--r-s); background:var(--surface-2); text-align:left; }
 .ranking li:first-child{ box-shadow:inset 0 0 0 1.5px var(--win, var(--line)); font-weight:700; }

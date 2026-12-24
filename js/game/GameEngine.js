@@ -353,6 +353,8 @@ class GameEngine {
         }
         if (this._ended) return;
         this._ended = true;
+        const text = this.replay.exportText();
+        if (text) this.persistence.saveLast(text);
         if (window.sound) window.sound.play('end');
         // 认输/和棋直接结束时没有换手，选中圈与可走点要在这里清掉
         this.boardRenderer.cancelPremove();
@@ -368,6 +370,7 @@ class GameEngine {
         const colorsOf = side => Config.TEAMS[side] || [side];
         const nameOf = side => Config.TEAM_NAMES[side] || Config.PLAYER_COLORS[side].name;
         const won = gs.winner !== null && !gs.isDraw;
+        const place = (gs.ranking || []).findIndex(side => gs.teamKey(colorsOf(side)[0]) === this.mySide()) + 1;
         const make = (tag, className, text = '') => {
             const node = document.createElement(tag);
             node.className = className;
@@ -391,7 +394,8 @@ class GameEngine {
             row.append(make('span', '', [nameOf(side), players.map(s => s.name).join('、')].filter(Boolean).join(' · ')));
             list.append(row);
         });
-        document.getElementById('resultBody').replaceChildren(list,
+        const mine = !won || !place ? '' : place === 1 ? '你赢了！' : gs.rules.mode === Config.MODES.FFA ? `你是第 ${place} 名` : '你输了';
+        document.getElementById('resultBody').replaceChildren(make('p', 'result__mine', mine), list,
             make('p', 'result__stats', `共 ${gs.turn - 1} 回合 · 用时 ${this.getGameDuration()}`));
         document.getElementById('resultReplayBtn').classList.toggle('hidden', !gs.moveHistory.length);
         this.updateResultActions();
@@ -505,7 +509,8 @@ class GameEngine {
     /** 四张玩家卡：昵称、状态、剩余与被吃棋子、是否轮到他 */
     updateSeats() {
         const gs = this.shown;
-        const players = gs === this.gameState ? this.owners() : [];
+        const live = gs === this.gameState, players = live ? this.owners() : [], side = live && this.mySide();
+        const teams = gs.rules.mode === Config.MODES.TEAM;
         const lost = [[], [], [], []];
         for (const m of gs.moveHistory) if (m.captured) lost[m.captured.player].unshift(m.captured.type);
 
@@ -523,7 +528,8 @@ class GameEngine {
             };
             set('name', (owner && owner.name) || color);
             set('tag', absent ? '未上场' : out ? '出局' : mine ? '你' : !owner ? '' : owner.away ? '电脑代下' : owner.bot ? Bot.label(Bot.level(owner.bot)) : owner.online ? '' : '离线');
-            set('team', owner ? color : gs.rules.mode === Config.MODES.TEAM ? Config.TEAM_NAMES[Config.TEAMS.TEAM1.includes(p) ? 'TEAM1' : 'TEAM2'] : '');
+            const mate = teams && !absent && gs.teamKey(p) === side && (this.online ? !mine : !!owner);
+            set('team', mate ? '队友' : owner ? color : teams ? Config.TEAM_NAMES[gs.teamKey(p)] : '');
             set('count', `${gs.pieceCounts[p]} 子`);
             const glyphs = lost[p].map(type => Config.PIECE_NAMES[p][type]).join('');
             if (seat.dataset.lost !== glyphs) {
@@ -531,9 +537,18 @@ class GameEngine {
                 seat.querySelector('.seat__lost').innerHTML = [...glyphs].map(g => `<span>${g}</span>`).join('');
             }
             seat.classList.toggle('seat--mine', mine);
+            seat.classList.toggle('seat--mate', mate);
             seat.classList.toggle('seat--out', absent || out);
             seat.classList.toggle('seat--active', gs.gamePhase === 'playing' && gs.currentPlayer === p);
         }
+    }
+
+    /** 本机的人在哪一方（阵营键）；旁观，或几个人轮流用一台设备、分属两边时为 null */
+    mySide() {
+        const gs = this.gameState;
+        const mine = this.online ? this.session.myColors : [0, 1, 2, 3].filter(c => !this.botLevel(c) && !gs.outOfPlay.includes(c));
+        const sides = new Set(mine.map(c => gs.teamKey(c)));
+        return sides.size === 1 ? [...sides][0] : null;
     }
 
     /** 本机的人是否还在这一局里（不是旁观，也没有全部出局） */
@@ -602,6 +617,11 @@ class GameEngine {
         }
         if (this.editor && this.editor.active) {
             if (!window.gameInterface._topDialog()) this.editor.onKey(e);
+            return;
+        }
+        if (this.overlay) {   // 正在看回放
+            const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+            if (step && !window.gameInterface._topDialog()) this.replay.goto(this.replay.index + step);
             return;
         }
         if (!this.canAct()) return;

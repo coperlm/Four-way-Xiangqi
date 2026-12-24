@@ -167,9 +167,9 @@ class ChessGameApp {
             
             const saveTime = new Date(savedData.timestamp || Date.now());
             Utils.confirmModal(
-                `发现自动保存的对局（${saveTime.toLocaleString()}）\n是否继续之前的游戏？`
+                `上次有一局还没下完（${saveTime.toLocaleString()}）。\n放弃后就找不回来了。`, '继续下', '放弃这局'
             ).then(choice => {
-                // 只有明确点了“取消”才删存档；ESC / 点遮罩 / 被别的确认顶掉（null）都保留
+                // 只有明确点了“放弃这局”才删存档；ESC / 点遮罩 / 被别的确认顶掉（null）都保留
                 if (choice === false) {
                     persistence.clearSavedState();
                 } else if (choice && this.gameEngine) {

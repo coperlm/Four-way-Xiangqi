@@ -400,6 +400,8 @@ class CDP {
       await p.click('#resetStartBtn');
       await p.eval('document.querySelectorAll("#localBots select").forEach(s => { s.value = ""; })');
       await p.click('#startLocalBtn');
+      await p.wait('!document.getElementById("confirmModal").classList.contains("hidden")');
+      await p.click('#confirmModalOk');
       t(`[摆棋/${name}] 恢复标准开局`, await p.wait(`${STATE_PIECES} === 40 && window.gameEngine.gameState.start === null && window.gameEngine.gameState.currentPlayer === 0`));
       t(`[摆棋/${name}] 无页面报错`, p.errors.length === 0, p.errors.slice(0, 3).join(' | '));
       await p.close();
@@ -432,6 +434,18 @@ class CDP {
         if (found) bad.push(`${width}x${height}: ${found}`);
       }
       t('[布局] 各尺寸不溢出、不重叠', !bad.length, bad.join(' | '));
+      // 开局窗口在矮屏上要滚动，开始按钮始终露着
+      await p.eval('Object.assign(window.onlineSession, { active: false }); window.gameInterface._setSetupMode("local"); window.gameInterface.openSetup()');
+      const hidden = [];
+      for (const [width, height] of [[360, 640], [390, 844], [844, 390], [667, 375], [1280, 720]]) {
+        await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 900 }, p.sid);
+        await sleep(100);
+        for (const top of [0, 9999]) {
+          if (!await p.eval(`(() => { document.querySelector('#setupModal .modal-box').scrollTop = ${top}; const b = document.getElementById('startLocalBtn'), r = b.getBoundingClientRect();
+            return r.top >= 0 && r.bottom <= innerHeight && document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2).closest('button') === b; })()`)) hidden.push(`${width}x${height}@${top}`);
+        }
+      }
+      t('[布局] 开始按钮始终可见', !hidden.length, hidden.join());
       await p.close();
     }
 
@@ -568,6 +582,7 @@ class CDP {
       await p.click('#startLocalBtn');
       t('[人机] 玩家卡标出电脑和棋力', (await p.eval('document.getElementById("seat2").textContent')).includes('电脑中级')
         && !(await p.eval('document.getElementById("seat0").textContent')).includes('电脑'));
+      t('[人机] 只有队友的卡片标出队友', (await p.eval('[0, 1, 2, 3].filter(c => document.querySelector("#seat" + c + " .seat__team").textContent === "队友").join()')) === '1');
       await p.move(0, 6, 0, 5);
       t('[人机] 三家电脑自动走完，轮回真人', await p.wait(`${moves} === 4 && ${myTurn}`), await p.eval(moves));
       await p.click('#undoBtn');
@@ -585,10 +600,44 @@ class CDP {
       const setMode = v => p.eval(`(() => { const s = document.getElementById("modeSelect"); s.value = ${J(v)}; s.dispatchEvent(new Event("change", { bubbles: true })); })()`);
       await setMode('ffa');
       t('[人机] 混战也能选电脑', await botsShown());
+      // 正下着的局：开新局要先问，点“接着下”原样保留
+      const asking = '!document.getElementById("confirmModal").classList.contains("hidden")';
       await p.click('#startLocalBtn');
+      t('[防误触] 开新局先问', await p.wait(asking) && (await p.eval(moves)) === 4);
+      await p.click('#confirmModalCancel');
+      await sleep(150);
+      t('[防误触] 点“接着下”保留原局', (await p.eval(moves)) === 4 && await p.eval('document.getElementById("setupModal").classList.contains("hidden")'));
+      await p.click('#setupOpenBtn');
+      await p.click('#startLocalBtn');
+      await p.wait(asking);
+      await p.click('#confirmModalOk');
       await p.wait(`${moves} === 0`);
       await p.move(0, 6, 0, 5);
       t('[人机] 混战里三家电脑自动走完', await p.wait(`${moves} === 4 && ${myTurn}`) && (await p.eval('window.gameEngine.gameState.rules.mode')) === 'ffa', await p.eval(moves));
+      t('[标记] 三家刚走的落点都标出来', (await p.eval(`(() => { const want = window.gameEngine.gameState.moveHistory.slice(-3).map(m => 'cell-' + m.to.x + '-' + m.to.y).sort().join();
+        return [...document.querySelectorAll('.last-move-to, .recent-move')].map(n => n.id).sort().join() === want; })()`)));
+
+      // 结算写明输赢；直接回放本局；刷新后还能看上一局，开局安排和昵称也还在
+      await p.eval('document.getElementById("playerNameInput").value = "小明"; document.getElementById("playerNameInput").dispatchEvent(new Event("change", { bubbles: true }))');
+      await p.click('#surrenderBtn');
+      await p.click('#confirmModalOk');
+      await p.wait('!document.getElementById("resultModal").classList.contains("hidden") || window.gameEngine.gameState.gamePhase === "playing"');
+      await p.eval('window.gameEngine.perform({ type: "resign", colors: [1, 2] })');
+      t('[结算] 写明我的名次', await p.wait('/你是第 4 名/.test(document.getElementById("resultBody").textContent)'), await p.eval('document.getElementById("resultBody").textContent'));
+      await p.click('#resultReplayBtn');
+      t('[结算] 直接回放本局', await p.wait('window.replay.active && window.replay.moves.length === window.gameEngine.gameState.moveHistory.length'));
+      for (const type of ['rawKeyDown', 'keyUp']) await cdp.send('Input.dispatchKeyEvent', { type, key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 }, p.sid);
+      t('[回放] 方向键翻页', await p.wait('window.replay.index === 1'));
+      await p.click('#replayAutoBtn');
+      t('[回放] 自动播放', await p.wait('window.replay.index === 3', 4000));
+      await p.click('#replayExitBtn');
+      await p.reload();
+      t('[记住] 上次的安排、模式和昵称', await p.wait('JSON.stringify(window.gameInterface.readBots()) === \'{"1":"normal","2":"normal","3":"normal"}\' && document.getElementById("modeSelect").value === "ffa" && document.getElementById("playerNameInput").value === "小明"'));
+      await p.eval('window.gameInterface.closeSetup()');
+      await p.click('#replayOpenBtn');
+      await p.click('#lastGameBtn');
+      t('[记录] 刷新后回放上一局', await p.wait('window.replay.active && window.replay.moves.length >= 4'));
+      await p.click('#replayExitBtn');
       t('[人机] 无页面报错', p.errors.length === 0, p.errors.slice(0, 3).join(' | '));
       await p.close();
 
@@ -632,6 +681,8 @@ class CDP {
       // 房主点「离开房间」：对方马上接任，房主的颜色由电脑代下
       await host.click('#setupOpenBtn');
       await host.click('#leaveRoomBtn');
+      await host.wait('!document.getElementById("confirmModal").classList.contains("hidden")');
+      await host.click('#confirmModalOk');
       t('[离开] 对方马上接任房主', await guest.wait('window.onlineSession.isHost && !window.onlineSession._tentative', 3000));
       t('[离开] 玩家卡标出电脑代下', await guest.wait('document.getElementById("seat0").textContent.includes("电脑代下")'), await guest.eval('document.getElementById("seat0").textContent'));
       await guest.eval('document.querySelectorAll(".modal-overlay").forEach(m => m.classList.add("hidden"))');

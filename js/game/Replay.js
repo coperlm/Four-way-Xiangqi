@@ -3,6 +3,7 @@
 const replaySha256 = typeof module !== 'undefined' && module.exports ? require('../utils/sha256.js') : sha256Hex;
 
 const REPLAY_MAX_CHARS = 1024 * 1024;
+const REPLAY_STEP_MS = 900;   // 自动播放时每手的间隔
 
 /** 旧版在非安全上下文（局域网 http）导出的文件用的签名算法，仅用于校验旧文件 */
 function cyrb53hex(str, seed = 0) {
@@ -30,6 +31,7 @@ class Replay {
         this.index = 0;
         this.state = null;         // 画面上显示的局面：回放到的那一手
         this.descriptors = [];
+        this._auto = null;         // 自动播放的定时器
         this.el = null;
     }
 
@@ -40,7 +42,7 @@ class Replay {
             export: $('exportReplayBtn'), import: $('importReplayBtn'), file: $('importReplayInput'),
             text: $('replayText'), copy: $('replayCopyBtn'), paste: $('replayPasteBtn'),
             controls: $('replayBar'), first: $('replayFirstBtn'), prev: $('replayPrevBtn'), next: $('replayNextBtn'),
-            last: $('replayLastBtn'), play: $('replayPlayBtn'), exit: $('replayExitBtn'), status: $('replayStatus'), sig: $('replaySig')
+            last: $('replayLastBtn'), auto: $('replayAutoBtn'), play: $('replayPlayBtn'), exit: $('replayExitBtn'), status: $('replayStatus'), sig: $('replaySig')
         };
         const on = (el, type, fn) => { if (el) el.addEventListener(type, fn); };
         on(this.el.export, 'click', () => this.exportFile());
@@ -52,6 +54,7 @@ class Replay {
         on(this.el.prev, 'click', () => this.goto(this.index - 1));
         on(this.el.next, 'click', () => this.goto(this.index + 1));
         on(this.el.last, 'click', () => this.goto(this.moves.length));
+        on(this.el.auto, 'click', () => this.toggleAuto());
         on(this.el.play, 'click', () => this.playFromHere());
         on(this.el.exit, 'click', () => this.exit());
         const labels = { first: '回到开头', prev: '上一步', next: '下一步', last: '跳到结尾', exit: '退出回放' };
@@ -275,8 +278,31 @@ class Replay {
         Utils.showMessage('已载入回放，可逐手查看', 'success');
     }
 
+    /** 自动播放 / 暂停；已在末尾则从头放起 */
+    toggleAuto() {
+        if (this._auto) { this._stopAuto(); return; }
+        if (this.index === this.moves.length) this.goto(0);
+        this._auto = setInterval(() => {
+            this._show(this.index + 1);
+            if (this.index === this.moves.length) this._stopAuto();
+        }, REPLAY_STEP_MS);
+        if (this.el) this.el.auto.textContent = '暂停';
+    }
+
+    _stopAuto() {
+        clearInterval(this._auto);
+        this._auto = null;
+        if (this.el) this.el.auto.textContent = '播放';
+    }
+
+    /** 跳到某一手；自动播放随之停下 */
     goto(index) {
         if (!this.active) return;
+        this._stopAuto();
+        this._show(index);
+    }
+
+    _show(index) {
         this.index = Math.max(0, Math.min(index, this.moves.length));
         this.state = this._stateAt(this.index);
         const br = this.ge.boardRenderer;
@@ -313,6 +339,7 @@ class Replay {
 
     exit() {
         if (!this.active) return;
+        this._stopAuto();
         this.active = false;
         const br = this.ge.boardRenderer;
         br.gameState = this.ge.gameState;

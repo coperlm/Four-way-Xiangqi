@@ -513,6 +513,33 @@ run('电脑棋手测试', async () => {
     await leaveAll([...all, viewer]);
   }
 
+  // ===== 离开前先问：局里才问，并说清后果；点“接着下”就留下 =====
+  {
+    const { confirmModal } = Utils, asked = [];
+    let answer = false;
+    Utils.confirmModal = text => { asked.push(text); return Promise.resolve(answer); };
+    const { host, guests: [guest], all } = await table(2);
+    await guest.session.view.leave();
+    await settle();
+    t('局里点离开先问，不答应就留下', asked.length === 1 && /电脑替你下/.test(asked[0]) && guest.session.active && !host.session.seatList().some(s => s.away));
+    await host.session.view.leave();
+    t('房主有人接任时同样说明', asked.length === 2 && /电脑替你下/.test(asked[1]) && host.session.active);
+    answer = true;
+    await guest.session.view.leave();
+    await settle();
+    t('答应后离开，由电脑代下', !guest.session.active && host.session.seatList().some(s => s.away));
+    answer = false;
+    await host.session.view.leave();
+    t('没人能接任时说明这一局会没', /这一局就没了/.test(asked.at(-1)) && host.session.active, asked.at(-1));
+    await leaveAll(all);
+    asked.length = 0;
+    const lobby = await table(2, { start: false });
+    await lobby.guests[0].session.view.leave();
+    t('还没开局时直接离开', asked.length === 0 && !lobby.guests[0].session.active);
+    await leaveAll(lobby.all);
+    Utils.confirmModal = confirmModal;
+  }
+
   // ===== 有人求和时对手离开：代下的电脑没表过态，不能就这样和了 =====
   {
     const { host, guests: [guest], all } = await table(2);
