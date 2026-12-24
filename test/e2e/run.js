@@ -668,6 +668,7 @@ class CDP {
       await host.click('#startOnlineBtn');
       await host.wait('window.gameEngine.gameState.gamePhase === "playing"');
       await host.move(0, 6, 0, 5);
+      t('[补位] 电脑走棋时名册不重建，点「踢出」不会落空', await host.eval(`(() => { const row = document.querySelector('#lobbyRoster .roster__row'); window.gameEngine.updateUI(); window.onlineSession.view.render(); return row.isConnected; })()`));
       t('[补位] 电脑自动走完，轮回房主', await host.wait(`${moves} === 4 && ${myTurn}`), await host.eval(moves));
       const guest = await newPage(null, `${BASE}?room=${room}`);
       t('[补位] 中途进来的人接替电脑', await guest.wait('window.onlineSession.myColors.length === 1 && window.gameEngine.gameState.gamePhase === "playing"')

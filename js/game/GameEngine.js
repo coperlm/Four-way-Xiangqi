@@ -13,7 +13,8 @@ class GameEngine {
         this.bots = {};               // 本地对局：由电脑控制的颜色 { 颜色: 棋力 }（联机的在座位名册里）
         this.botDriver = new BotDriver(this);
         this.attention = new Attention(this);
-        this.gameStartTime = null;
+        this.gameStartTime = null;    // 本机时钟；读档、重连后按已下的时长倒推
+        this.gameEndTime = null;
         this.turnStartedAt = null;    // 本回合开始时间（本机时钟，已扣除停表的时长）
         this._pausedAt = null;        // 当前方离线而停表的时刻
 
@@ -211,19 +212,20 @@ class GameEngine {
             check: ['将军', '被将军']
         };
         let first = null;
-        const lines = [];
+        const lines = [], left = [];
         for (const event of events) {
             if (event.type === 'end') continue;
             const name = Config.PLAYER_COLORS[event.player].name;
             const banner = banners[event.type === 'check' ? 'check' : event.reason];
             if (!banner) {
-                Utils.showMessage(`${name}${event.reason === 'kicked' ? '被房主移出' : '认输'}！`, 'warning');
+                left.push(name + (event.reason === 'kicked' ? '被房主移出' : '认输'));
                 continue;
             }
             first = first || [banner[0], event.player];
             lines.push(name + banner[1]);
             if (event.type === 'check' && window.sound) window.sound.play('check');
         }
+        if (left.length) Utils.showMessage(`${left.join('，')}！`, 'warning');
         if (first) Utils.showBanner(...first, lines.join(' · '));
     }
 
@@ -237,7 +239,7 @@ class GameEngine {
     /** 本地对局存档：进行中保存，终局清除 */
     save() {
         const phase = this.gameState.gamePhase;
-        if (phase === 'playing') this.persistence.saveGameState(this.gameState, this.gameStartTime, this.bots);
+        if (phase === 'playing') this.persistence.saveGameState(this.gameState, this.playedMs(), this.bots);
         else if (phase === 'finished') this.persistence.clearSavedState();
     }
 
@@ -250,6 +252,7 @@ class GameEngine {
         this.gameState.load(game);
         this.bots = Bot.seats(bots);
         this.gameStartTime = startedAt || Date.now();
+        this.gameEndTime = null;
         this._turnMark = `${this.gameState.currentPlayer}:${this.gameState.turn}`;
         this.setTurnElapsed(elapsed);
         // 本地读档后，下一局与规则界面沿用存档里的规则
@@ -346,11 +349,13 @@ class GameEngine {
     /** 终局只结算一次；局面回到非终局（新开局/收到新局快照）后自动复位 */
     syncEnd() {
         if (this.gameState.gamePhase !== 'finished') {
+            this.gameEndTime = null;
             if (this._ended && window.gameInterface) window.gameInterface.closeModalById('resultModal');
             this._ended = false;
             clearTimeout(this._resultTimer);
             return;
         }
+        this.gameEndTime ??= Date.now();
         if (this._ended) return;
         this._ended = true;
         const text = this.replay.exportText();
@@ -415,9 +420,11 @@ class GameEngine {
         note.classList.toggle('hidden', !waiting && !suspended);
     }
 
+    /** 本局下了多少毫秒；终局后不再增加 */
+    playedMs() { return this.gameStartTime ? Math.max(0, (this.gameEndTime ?? Date.now()) - this.gameStartTime) : 0; }
+
     getGameDuration() {
-        if (!this.gameStartTime) return '未知';
-        const duration = Date.now() - this.gameStartTime;
+        const duration = this.playedMs();
         return `${Math.floor(duration / 60000)}分${Math.floor((duration % 60000) / 1000)}秒`;
     }
 

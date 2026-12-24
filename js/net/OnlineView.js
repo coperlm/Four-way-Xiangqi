@@ -97,7 +97,7 @@ class OnlineView {
         if (el.fillBots) el.fillBots.disabled = s.active && s.isHost && s._lineup().length >= 4;
         show(el.retry, s.inRoom && !s.isHost);
         if (el.retry) {
-            el.retry.textContent = s.suspended ? '重新连接' : '重试连接';
+            el.retry.textContent = s.suspended ? '重新连接' : s._joinIssue === 'host-mismatch' ? '仍然加入' : '重试连接';
             el.retry.classList.toggle('btn--primary', !!s.suspended);
         }
         if (el.start) {
@@ -123,8 +123,12 @@ class OnlineView {
             b.addEventListener('click', fn);
             return b;
         };
-        const planned = s.active ? s.plannedColors() : [];
-        box.replaceChildren(...(s.active ? s.seatList() : []).map((seat, i) => {
+        const planned = s.active ? s.plannedColors() : [], seats = s.active ? s.seatList() : [];
+        // 没变化就不重建：每走一步都会刷新界面，正要点的「踢出」不能被换掉
+        const shown = JSON.stringify([seats, planned, manage, s.inProgress(), s.canEditBots(), s.started, s.hostKey, s.key]);
+        if (box.dataset.shown === shown) return;
+        box.dataset.shown = shown;
+        box.replaceChildren(...seats.map((seat, i) => {
             const seatColors = seat.colors.length ? seat.colors : planned[i] || [];
             const row = make('div', 'roster__row' + (seat.online ? '' : ' roster__row--away'));
             const dots = make('span', 'roster__dots');

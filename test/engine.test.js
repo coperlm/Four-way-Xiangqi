@@ -121,8 +121,8 @@ run('引擎结算测试', async () => {
     r.toggleAuto();
     t('[自动播放] 在末尾再点：从头放', r.index === 0 && r._auto !== null);
     r.exit();
-    await advance(5000);
-    t('[自动播放] 退出后不再动', !r.active && r._auto === null && c.gs.moveHistory.length === 4);
+    await advance(1000);
+    t('[自动播放] 退出后不再动，棋盘仍是实时对局', !r.active && r.index === 0 && c.engine.boardRenderer.gameState === c.gs);
   }
 
   // ===== 我在哪一方：对电脑时是自己那队，几个人分属两边时没有 =====

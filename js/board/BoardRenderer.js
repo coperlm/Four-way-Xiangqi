@@ -415,7 +415,8 @@ class BoardRenderer {
         }
         // 本变体不强制应对将军：走完本方会被将军时页内二次确认
         const mover = this.gameState.getPiece(fx, fy);
-        if (this.ruleValidator.wouldBeInCheckAfterMove(fx, fy, x, y, mover.player)) {
+        const own = this.engine.online ? this.engine.session.myColors : [mover.player];   // 两人局一人执两色
+        if (own.some(color => this.ruleValidator.wouldBeInCheckAfterMove(fx, fy, x, y, color))) {
             const turn = this.gameState.turn, match = this.engine.matchKey;
             Utils.confirmModal('走这步后你的将/帅会被将军（可能被吃），确定继续吗？').then(ok => {
                 if (ok && this.gameState.turn === turn && this.engine.matchKey === match) this._proceedMove(fx, fy, x, y);
@@ -480,6 +481,12 @@ class BoardRenderer {
     tryExecutePremove() {
         if (!this.premove) return;
         if (!this._premoveEnabled() || this.gameState.gamePhase !== 'playing') { this.cancelPremove(); return; }
+        const chosen = this.gameState.getPiece(...this.premove.from);
+        if (!chosen || !this.engine.session.myColors.includes(chosen.player)) {   // 棋子被吃，或自己已出局
+            this.cancelPremove();
+            Utils.showMessage('预备走子已失效', 'warning');
+            return;
+        }
         if (!this.isMyTurn()) return;
         const { from: [fx, fy], to } = this.premove;
         this.cancelPremove();

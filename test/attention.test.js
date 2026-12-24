@@ -61,6 +61,9 @@ run('提醒测试', async () => {
     c.gs.turn++;
     c.engine.updateUI();
     t('[标题] 被将军时说明', document.title === '被将军，轮到你了 · 四人象棋', document.title);
+    c.gs.board[5][9] = null;   // 同一回合里将军的一方离场了
+    c.engine.updateUI();
+    t('[标题] 不再被将军时跟着变', document.title === '轮到你了 · 四人象棋', document.title);
     c.engine.perform({ type: 'draw' });
     t('[标题] 终局后恢复', document.title === '四人象棋');
     await settle();

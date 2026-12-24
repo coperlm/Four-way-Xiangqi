@@ -164,6 +164,7 @@ class GameState {
             if (this.checkGameEnd()) break;
             this.nextPlayer();
         }
+        if (this.selectedPiece) this.selectPiece(this.selectedPiece.x, this.selectedPiece.y);
         if (this.gamePhase === 'finished') events.push({ type: 'end' });
         else for (const player of this.checkedPlayers()) if (!checkedBefore.includes(player)) events.push({ type: 'check', player });
         return events;

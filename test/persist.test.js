@@ -59,7 +59,7 @@ run('存档测试', async () => {
     b.engine.persistence.restoreGameState(b.engine, b.engine.persistence.loadGameState());
     t('[字段] outOfPlay 保留', JSON.stringify(b.gs.outOfPlay) === '[3]' && b.gs.pieceCounts[3] === 0);
     t('[字段] undoLog 保留', b.gs.undoLog.length === 1 && b.gs.undoLog[0].player === 2);
-    t('[字段] 开始时间保留', b.engine.gameStartTime === a.engine.gameStartTime);
+    t('[字段] 已下的时长保留', b.engine.playedMs() === a.engine.playedMs() && b.engine.gameStartTime === a.engine.gameStartTime);
   }
 
   // ===== 终局 / 过期 / 损坏的存档不再提示 =====
