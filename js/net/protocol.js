@@ -62,7 +62,7 @@ const Protocol = (() => {
         kick: d => obj(d),
         yield: d => obj(d) && str(d.to, 64) && hex(d.key, 24),
         auth: d => obj(d) && hex(d.pub, 64) && hex(d.sig, 128),
-        hello: d => obj(d) && str(d.name, 64),
+        hello: d => obj(d) && str(d.name, 64) && (d.bots === undefined || d.bots === true),   // bots：这个页面支持电脑（2.6 起）
         intent: d => {
             if (!obj(d)) return false;
             switch (d.kind) {

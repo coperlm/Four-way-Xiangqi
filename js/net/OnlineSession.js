@@ -52,6 +52,7 @@ class OnlineSession {
         this._id = null;              // 签名/验签（见 protocol.js）
         this._proven = new Map();     // 连接 ID → 该连接证明过的座位键
         this._authSent = new Set();   // 已向哪些连接出示过身份
+        this._botAware = new Set();   // 房主：支持电脑的连接（2.5 及以前的页面接任房主后不会替电脑走棋）
         this._pin = null;             // 玩家：首次认房主的依据 { hostKey, seatKeys }
         this._previousHostId = null;  // 接任者：原房主的连接 ID（直到对方认账）
         this._previousHostKey = null; // 接任者：原房主的座位键
@@ -452,7 +453,8 @@ class OnlineSession {
                 this.myColors = me.colors.slice();
             } catch (e) { console.error('[online] 恢复房间局面失败', e); }
         }
-        if (!this.started) this.participants = this.participants.filter(p => p === me || p.bot);
+        // 还没开局：留着各人的位置等他们回来，到开局时仍没回来的不上场
+        if (!this.started) for (const p of this.participants) p.colors = [];
         this._isolated = this.started;   // 大厅阶段没有接任，只有开过局才可能已被别人接手
         this.view.setStatus(`已恢复房间「${this.roomId}」，等待玩家重连…`, 'ok');
         this._checkOfflineTurn(true);   // 正轮到的玩家若不回来，照常超时跳过
@@ -541,6 +543,7 @@ class OnlineSession {
     _forgetPeer(peerId) {
         this._proven.delete(peerId);
         this._authSent.delete(peerId);
+        this._botAware.delete(peerId);
     }
 
     _connectedKeys() {
@@ -589,8 +592,8 @@ class OnlineSession {
     }
 
     /** 下一局上场的人（按座位顺序）。真人优先：超过 4 人先减电脑；混战不用电脑 */
-    _lineup() {
-        const present = this.participants.filter(p => this._present(p));
+    _lineup(seats = this.participants) {
+        const present = seats.filter(p => p.online ?? this._present(p));
         let vacant = this.settings.mode === Config.MODES.FFA ? 0 : 4 - present.filter(p => !p.bot).length;
         return present.filter(p => !p.bot || vacant-- > 0);
     }
@@ -633,16 +636,11 @@ class OnlineSession {
         return `${ffa ? '混战' : '两两组队'}·${victory}${!ffa && s.friendlyFire ? '·友伤开' : ''}`;
     }
 
-    /** 第一局开始前，按目前的座位顺序各人会分到的颜色 */
+    /** 第一局开始前，按目前的座位顺序各人会分到的颜色（与 seatList 一一对应） */
     plannedColors() {
-        const n = this._playerCount();
-        return this.started || n < this._minPlayers() ? [] : this._groupsFor(n);
-    }
-
-    /** 参战人数的口径：真人都算，电脑最多补到 4 个 */
-    _playerCount() {
-        const seats = this.seatList();
-        return Math.max(seats.filter(s => !s.bot).length, Math.min(4, seats.length));
+        const seats = this.seatList(), lineup = this._lineup(seats);
+        const groups = this.started || lineup.length < this._minPlayers() ? [] : this._groupsFor(lineup.length);
+        return seats.map(s => groups[lineup.indexOf(s)] || []);
     }
 
     _groupsFor(n) {
@@ -668,7 +666,7 @@ class OnlineSession {
     _countState() {
         if (this.active && !this.isHost && !this.roster) return '正在连接房主…';
         if (this.started) return this.gameEngine.gameState.gamePhase === 'finished' ? '对局已结束' : '对局进行中';
-        const n = this._playerCount();
+        const n = this._lineup(this.seatList()).length;
         const min = this._minPlayers();
         if (n > 4) return `已满（4 人），多出的 ${n - 4} 人将观战`;
         if (n < min) return `还差 ${min - n} 人可开始`;
@@ -683,8 +681,8 @@ class OnlineSession {
             const what = this._joinIssue === 'no-host' ? '未找到房主' : '无法连接到房主';
             return { text: `${what}（房间号 ${this.roomId}）· 可点「重试连接」，或确认房间号与网络${this._clockHint()}`, error: true };
         }
-        const seats = this.seatList(), bots = seats.filter(s => s.bot).length;
-        return { text: `当前 ${seats.length - bots} 人${bots ? `、${bots} 个电脑` : ''} · ${this._seatPreview(this._playerCount())} · ${this._countState()}` };
+        const lineup = this._lineup(this.seatList()), n = lineup.length, bots = lineup.filter(s => s.bot).length;
+        return { text: `当前 ${n - bots} 人${bots ? `、${bots} 个电脑` : ''} · ${this._seatPreview(n)} · ${this._countState()}` };
     }
 
     _refreshStatus() {
@@ -826,7 +824,7 @@ class OnlineSession {
         if (this.isHost || !this.room || !this.hostId) return;
         this._greeted = this.hostId;
         this._authTo(this.hostId);
-        this.actHello.send({ name: this.name }, { target: this.hostId });
+        this.actHello.send({ name: this.name, bots: true }, { target: this.hostId });
     }
 
     _onRoster(d, peerId) {
@@ -1009,6 +1007,7 @@ class OnlineSession {
         const key = this._proven.get(peerId);
         if (!key) return;
         if (this.banned.has(key)) { this.actKick.send({}, { target: peerId }); return; }
+        if (d.bots) this._botAware.add(peerId);
         let p = this._byKey(key);
         if (key === this.key) {
             this._notice('这是房主本人的身份（同一浏览器的另一个标签页），请用其他浏览器或无痕窗口加入', peerId);
@@ -1022,8 +1021,12 @@ class OnlineSession {
         }
         const seated = !!p && p.colors.length > 0;   // 刚顶替电脑的新人不算：他认的是现在的房主，证明不了什么
         let replaced = null;
+        let outdated = false;
         if (!p) {
-            replaced = this._botToReplace();
+            // 对局中：接替一个还在场的电脑
+            const bot = this.inProgress() && this.participants.findLast(x => x.bot && !this._eliminated(x.colors));
+            if (bot && this._botAware.has(peerId)) replaced = bot;
+            else outdated = !!bot;
             if (!replaced && this.participants.length >= P.MAX_PARTICIPANTS) { this._notice('房间已满', peerId); return; }
             p = { key, id: peerId, name: '', colors: replaced ? replaced.colors : [] };
             if (replaced) this.participants[this.participants.indexOf(replaced)] = p;
@@ -1038,20 +1041,17 @@ class OnlineSession {
         p.id = peerId;
         if (p.pending === peerId) p.pending = null;
         p.name = P.clean(d.name, P.MAX_NAME) || p.name;
+        if (!this.inProgress()) {   // 人够了，多出来的电脑让位
+            const lineup = this._lineup();
+            this.participants = this.participants.filter(x => !x.bot || lineup.includes(x));
+        }
         this._sendRoster();
         this._welcome(peerId);
         this._saveRecord();
         this._refresh();
         this._checkOfflineTurn();
-        if (replaced && this.inProgress()) {
-            this._notice(`${p.name || '玩家'} 接替电脑，执${p.colors.map(c => Config.PLAYER_COLORS[c].name).join('、')}`);
-        }
-    }
-
-    /** 新来的真人顶替哪个电脑：对局中只接手还在场的 */
-    _botToReplace() {
-        const playing = this.inProgress();
-        return this.participants.findLast(p => p.bot && !(playing && this._eliminated(p.colors)));
+        if (replaced) this._notice(`${p.name || '玩家'} 接替电脑，执${p.colors.map(c => Config.PLAYER_COLORS[c].name).join('、')}`);
+        if (outdated) this._notice('你的页面是旧版本，暂时只能观战。刷新更新后重新进来就能接替电脑', peerId);
     }
 
     /** 给（重新）入座的玩家补发局面与进行中的求和 */
@@ -1070,6 +1070,13 @@ class OnlineSession {
         const min = this._minPlayers();
         if (lineup.length < min) {
             this.view.setStatus(`当前模式至少需要 ${min} 名玩家（当前 ${lineup.length} 人）`, 'error');
+            return;
+        }
+        // 旧版本页面一旦接任房主，电脑就没人运行了
+        const outdated = lineup.some(p => p.bot) ? lineup.filter(p => p.id && p.key !== this.key && !this._botAware.has(p.id)) : [];
+        if (outdated.length) {
+            for (const p of outdated) this._notice('这一局有电脑参加，请先刷新页面更新到新版本', p.id);
+            Utils.showMessage(`${outdated.map(p => p.name || '玩家').join('、')} 的页面是旧版本，有电脑时需要先更新`, 'warning');
             return;
         }
         this.participants = lineup;

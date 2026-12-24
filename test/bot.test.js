@@ -238,7 +238,8 @@ run('电脑棋手测试', async () => {
     t('补满 4 个座位，不会多补', level(host) === '-,easy,easy,easy' && host.session.canStart(), level(host));
     t('电脑名字不重复', host.session.seatList().slice(1).map(s => s.name).join() === '电脑1,电脑2,电脑3');
     host.session.swapWithHost(host.session.seatList()[2].key);
-    let h = await (async () => { const next = reload(host); await settle(20); return next; })();
+    let h = reload(host);
+    await settle(20);
     t('大厅里刷新后电脑和座位顺序还在', level(h) === 'easy,easy,-,easy' && h.session.fillLevel() === 'easy', level(h));
     h.session.startMatch();
     await settle();
@@ -386,6 +387,79 @@ run('电脑棋手测试', async () => {
     await settle(20);
     t('不会接替已出局的电脑', late.session.myColors.join() === '2', late.session.myColors.join());
     await leaveAll([host, late]);
+  }
+
+  // ===== 大厅里房主刷新：各人回到原来的位置，没回来的不占名额 =====
+  {
+    const { host, guests, all } = await table(3, { start: false });
+    host.session.fillBots();
+    host.session.removeBot(host.session.seatList()[3].key);
+    host.session.swapWithHost(host.session.seatList()[1].key);
+    host.session.fillBots();
+    await settle();
+    const order = c => c.session.seatList().filter(s => s.online).map(s => s.name).join();
+    const before = order(host);
+    let h = reload(host);
+    await settle(20);
+    t('大厅里房主刷新后座位顺序不变', order(h) === before && h.session.seatList().length === 4 && order(guests[0]) === before, `${before} -> ${order(h)}`);
+    // 房主刷新期间两位朋友都关了页面
+    kill(h);
+    guests.forEach(kill);
+    h = client(host.name);
+    h.session.resumeIfAny();
+    await settle(20);
+    const planned = h.session.plannedColors();
+    t('没回来的人不算人数，也不占颜色', h.session.seatList().length === 4 && h.session._lineup().length === 2
+      && h.session.seatList().every((s, i) => (planned[i].length > 0) === s.online), JSON.stringify(planned));
+    h.session.fillBots();
+    h.session.startMatch();
+    await settle();
+    t('没回来的人开局时不上场，空位由电脑补上', level(h).split(',').filter(x => x !== '-').length === 3 && h.session.seatList().length === 4, level(h));
+    await leaveAll([...all, h]);
+  }
+
+  // ===== 旧版本页面（2.5 及以前）不认识电脑：接任后没人运行它，所以不能和电脑同局 =====
+  {
+    const { host, guests: [guest], code, all } = await table(2, { start: false });
+    const hello = guest.session._sendHello;
+    guest.session._sendHello = function () {   // 旧版本的入座请求只有昵称
+      const { send } = this.actHello;
+      this.actHello.send = (d, to) => send({ name: d.name }, to);
+      hello.call(this);
+      this.actHello.send = send;
+    };
+    guest.session.leave();
+    await settle();
+    guest.session.join(code);
+    await settle(20);
+    host.session.fillBots();
+    messages.length = 0;
+    guest.statuses.length = 0;
+    host.session.startMatch();
+    await settle();
+    t('有旧版本玩家时不能带电脑开局，两边都有提示', !host.session.started && messages.some(m => /旧版本/.test(m)) && guest.statuses.some(s => /更新到新版本/.test(s)), messages.join());
+    for (const s of host.session.seatList().filter(x => x.bot)) host.session.removeBot(s.key);
+    host.session.startMatch();
+    await settle();
+    t('不带电脑时旧版本照常能玩', host.session.inProgress() && guest.session.myColors.length === 2);
+    host.session.requestResign();
+    await settle();
+    guest.session.leave();
+    await settle();
+    host.session.fillBots();
+    host.session.startMatch();
+    await settle();
+    guest.statuses.length = 0;
+    guest.session.join(code);
+    await settle(20);
+    t('旧版本中途进来只能观战，并说明原因', !guest.session.myColors.length && level(host) === '-,normal,normal,normal,-' && guest.statuses.some(s => /旧版本/.test(s)), level(host));
+    guest.session.leave();
+    await settle();
+    const updated = client(guest.name);
+    updated.session.join(code);
+    await settle(20);
+    t('更新后重新进来就接替电脑', updated.session.myColors.join() === '3' && sig(updated) === sig(host));
+    await leaveAll([...all, updated]);
   }
 
   // ===== 只有得到承认的房主才替电脑走 =====
