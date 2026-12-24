@@ -116,8 +116,6 @@ class GameInterface {
 
         const bind = (id, fn) => { const el = $(id); if (el) el.addEventListener('click', fn); };
         bind('botPresetBtn', () => this.writeBots({ 1: Bot.DEFAULT_LEVEL, 2: Bot.DEFAULT_LEVEL, 3: Bot.DEFAULT_LEVEL }));
-        const mode = $('modeSelect');
-        if (mode) mode.addEventListener('change', () => this.updateOnlinePanel());
         bind('setupOpenBtn', () => this.openSetup());
         bind('replayOpenBtn', () => this.openReplay());
         bind('rulesOpenBtn', () => this.openRules());
@@ -193,8 +191,7 @@ class GameInterface {
         show('setupModes', !inRoom);
         // 联机的规则在进房后由房主选，建房前不用管
         show('setupRulesGroup', active || this.setupMode === 'local');
-        const mode = document.getElementById('modeSelect');
-        show('localBots', !inRoom && this.setupMode === 'local' && !!mode && mode.value === Config.MODES.TEAM);
+        show('localBots', !inRoom && this.setupMode === 'local');
         text('setupTitle', inRoom ? '房间' : '开始对局');
         text('setupOpenLabel', inRoom ? '房间' : '新游戏');
     }

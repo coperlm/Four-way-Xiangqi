@@ -89,7 +89,7 @@ class GameEngine {
         const gs = this.gameState;
         gs.reset();
         gs.setRules(rules);
-        this.bots = Bot.seats(bots, gs.rules);
+        this.bots = Bot.seats(bots);
         for (const color of removedColors) gs.removeColor(color);
         gs.startGame();
         this.gameStartTime = Date.now();
@@ -130,7 +130,7 @@ class GameEngine {
                 }
                 break;
             case 'resign': events = gs.resign(action.colors, action.reason); break;
-            case 'skip': events = gs.skipTurn(); break;
+            case 'skip': events = gs.skipTurn(); break;   // 只有 2.6 及以前的房主会发
             case 'draw': events = gs.declareDraw(); break;
         }
         if (!events) return false;
@@ -234,7 +234,7 @@ class GameEngine {
      */
     loadState(game, startedAt, elapsed = 0, bots = {}) {
         this.gameState.load(game);
-        this.bots = Bot.seats(bots, this.gameState.rules);
+        this.bots = Bot.seats(bots);
         this.gameStartTime = startedAt || Date.now();
         this._turnMark = `${this.gameState.currentPlayer}:${this.gameState.turn}`;
         this.setTurnElapsed(elapsed);
@@ -506,7 +506,7 @@ class GameEngine {
                 if (el.textContent !== text) el.textContent = text;
             };
             set('name', (owner && owner.name) || color);
-            set('tag', absent ? '未上场' : out ? '出局' : mine ? '你' : !owner ? '' : owner.bot ? Bot.label(Bot.level(owner.bot)) : owner.online ? '' : '离线');
+            set('tag', absent ? '未上场' : out ? '出局' : mine ? '你' : !owner ? '' : owner.away ? '电脑代下' : owner.bot ? Bot.label(Bot.level(owner.bot)) : owner.online ? '' : '离线');
             set('team', owner ? color : gs.rules.mode === Config.MODES.TEAM ? Config.TEAM_NAMES[Config.TEAMS.TEAM1.includes(p) ? 'TEAM1' : 'TEAM2'] : '');
             set('count', `${gs.pieceCounts[p]} 子`);
             const glyphs = lost[p].map(type => Config.PIECE_NAMES[p][type]).join('');

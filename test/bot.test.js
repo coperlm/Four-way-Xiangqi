@@ -4,7 +4,7 @@
  */
 const S = require('./_sim');
 const { client, table, reload, kill, leaveAll, advance, settle, t, run, sig, setup, legalMoves, quietMove, invariant, makeRng, store, net } = S;
-const { OFFLINE_SKIP_MS, ONLINE_FAILOVER_MS } = S.OnlineSession;
+const { OFFLINE_WAIT_MS, ONLINE_FAILOVER_MS } = S.OnlineSession;
 const { BOT_DELAY_MS, OFFER_WAIT_MS } = BotDriver;
 
 const asked = [];
@@ -14,6 +14,7 @@ Utils.showMessage = text => messages.push(text);
 
 const TEAM = { mode: 'team', victory: 'any_king', friendlyFire: false };
 const LAST = { mode: 'team', victory: 'last_team', friendlyFire: false };
+const FFA = { mode: 'ffa', victory: 'last_team', friendlyFire: false };
 const count = (n, fn) => [...Array(n).keys()].filter(fn).length;
 const botTurn = () => advance(BOT_DELAY_MS + 5);
 /** 让电脑一直走到轮到真人（或终局） */
@@ -29,10 +30,11 @@ run('电脑棋手测试', async () => {
   // ===== 走法、吃将清场、无子可动都与正式规则一致：电脑自己下完整局 =====
   {
     const rng = makeRng(seed);
-    const finished = { any_king: 0, last_team: 0 };
+    const finished = { any_king: 0, last_team: 0, ffa: 0 };
     let bad = null, friendly = 0, plies = 0;
-    for (let g = 0; g < 24 && !bad; g++) {
-      const rules = { mode: 'team', victory: g % 2 ? 'any_king' : 'last_team', friendlyFire: g % 3 === 0 };
+    for (let g = 0; g < 36 && !bad; g++) {
+      const kind = Object.keys(finished)[g % 3];
+      const rules = kind === 'ffa' ? FFA : { mode: 'team', victory: kind, friendlyFire: g % 2 === 0 };
       const c = client();
       c.engine.newGame(rules);
       if (g % 4 === 0) c.gs.removeColor(3);   // 三人局：少一色
@@ -52,10 +54,10 @@ run('电脑棋手测试', async () => {
         if (bad) break;
         plies++;
       }
-      if (c.gs.gamePhase === 'finished') finished[rules.victory]++;
+      if (c.gs.gamePhase === 'finished') finished[kind]++;
     }
     t('每个局面的走法与规则完全一致，选步不改动局面', !bad, `seed=${seed} ${bad}`);
-    t('两种胜利条件都能下到终局', finished.any_king > 6 && finished.last_team > 2, JSON.stringify(finished));
+    t('组队和混战都能下到终局', finished.any_king > 6 && finished.last_team > 2 && finished.ffa > 0, JSON.stringify(finished));
     t('不吃队友', friendly === 0, friendly);
     console.log(`共 ${plies} 手`, JSON.stringify(finished));
   }
@@ -81,6 +83,25 @@ run('电脑棋手测试', async () => {
     // 只剩吃队友一步可走（友伤开启）：不能卡住
     t(`[${lv}] 只剩吃队友可走时也能走`, every(m => m === '0807' && legalMoves(c).length === 1,
       [...kings, ['pawn', 0, 1, 9, 'down'], ['pawn', 0, 0, 8, 'up'], ['pawn', 1, 0, 7, 'left']], 0, { ...TEAM, friendlyFire: true }));
+    t(`[${lv}] 混战没有队友，对角那家也照吃`, every(m => m === '9390', [...kings, ['rook', 0, 9, 3], ['pawn', 2, 9, 6, 'up']], 0, FFA));
+  }
+
+  // ===== 会主动进攻：不会守着不动，双方干耗到和棋 =====
+  {
+    const rng = makeRng(seed + 2);
+    const games = 40;
+    let decided = 0;
+    for (let g = 0; g < games; g++) {
+      const { gs } = client();
+      gs.reset(); gs.setRules(TEAM); gs.startGame();
+      while (gs.gamePhase === 'playing' && Bot.quietPlies(gs) < Bot.STALE_PLIES) {
+        const m = Bot.choose(gs, 'normal', rng);
+        gs.applyMove(...m.from, ...m.to);
+      }
+      if (gs.gamePhase === 'finished') decided++;
+    }
+    console.log(`中级互下 ${games} 局，分出胜负 ${decided}`);
+    t('绝大多数对局能分出胜负', decided >= games * 0.8, decided);
   }
 
   // ===== 棋力分档：高一档赢得多 =====
@@ -216,11 +237,33 @@ run('电脑棋手测试', async () => {
     t('两队都有真人时由真人决定', c.gs.isDraw);
   }
 
-  // ===== 混战不支持电脑；换规则重开时清掉 =====
+  // ===== 本地混战；重开时清掉上一局的电脑 =====
   {
     const c = client();
-    c.engine.newGame({ mode: 'ffa' }, [], { 1: 'easy', 2: 'easy', 3: 'easy' });
-    t('混战里没有电脑', !Object.keys(c.engine.bots).length);
+    c.engine.newGame(FFA, [], { 1: 'easy', 2: 'normal', 3: 'hard' });
+    humanMove(c);
+    await toHuman(c);
+    t('混战里电脑也会走，轮回真人', c.gs.moveHistory.length === 4 && c.gs.currentPlayer === 0);
+    messages.length = 0;
+    c.engine.draw();
+    await settle();
+    t('混战均势时电脑不同意和棋', c.gs.gamePhase === 'playing' && messages.includes('电脑不同意和棋'));
+    const kings = [['king', 0, 0, 9], ['king', 1, 9, 0], ['king', 2, 9, 9], ['king', 3, 0, 0]];
+    setup(c.gs, [...kings, ['rook', 0, 4, 6], ['rook', 3, 4, 3]], 0);
+    c.engine.draw();
+    await settle();
+    t('混战里有一家电脑不落后就不和', c.gs.gamePhase === 'playing');
+    setup(c.gs, [...kings, ['rook', 0, 4, 6]], 0);
+    c.engine.draw();
+    await settle();
+    t('混战里各家电脑都明显落后才和', c.gs.isDraw);
+
+    c.engine.newGame(FFA, [], { 1: 'easy', 2: 'normal', 3: 'hard' });
+    c.engine.surrender();
+    await settle();
+    await advance(60 * 60 * 1000);
+    t('混战里真人出局后电脑一定会下完', c.gs.gamePhase === 'finished', c.gs.moveHistory.length);
+
     c.engine.newGame(TEAM, [], { 2: 'easy' });
     c.engine.newGame(TEAM);
     humanMove(c);
@@ -252,8 +295,8 @@ run('电脑棋手测试', async () => {
     await toHuman(h);
     t('对局中刷新后电脑接着走', h.gs.moveHistory.length === 5 && h.gs.currentPlayer === 2, h.gs.moveHistory.length);
     t('对局中不能增减电脑', (h.session.fillBots(), h.session.removeBot(h.session.seatList()[0].key), h.session.setBotLevel('hard'), level(h)) === 'easy,easy,-,easy');
-    await advance(OFFLINE_SKIP_MS * 3);
-    t('电脑不算离线，不会被跳过', h.gs.turn === 6 && !h.statuses.some(s => /将在 .*后被跳过/.test(s)));
+    await advance(OFFLINE_WAIT_MS * 3);
+    t('电脑不算离线', h.gs.turn === 6 && !h.statuses.some(s => /离线/.test(s)));
     await leaveAll([h]);
   }
 
@@ -337,7 +380,7 @@ run('电脑棋手测试', async () => {
     const late = client('late');
     late.session.join(code);
     await settle(20);
-    t('中途进来的人接替电脑', late.session.myColors.join() === '3' && level(host) === 'normal,-,-,-' && sig(late) === sig(host), `${late.session.myColors} ${level(host)}`);
+    t('中途进来的人接替电脑，坐到房主的队友位置', late.session.myColors.join() === '3' && level(host) === 'normal,-,-,-' && sig(late) === sig(host), `${late.session.myColors} ${level(host)}`);
     t('通知大家谁接替了电脑', guest.statuses.some(s => /接替电脑，执黑方/.test(s)));
     humanMove(host);
     await settle();
@@ -357,7 +400,7 @@ run('电脑棋手测试', async () => {
     await settle(20);
     const boss = [guest, late].find(c => c.session.isHost);
     t('接任的房主继续知道谁是电脑', !!boss && boss.engine.botLevel(0) === 'normal' && !boss.session._tentative);
-    await advance(OFFLINE_SKIP_MS + 1000);   // 原房主（绿）被跳过，然后蓝、黑、红
+    await advance(OFFLINE_WAIT_MS + 1000);   // 原房主（绿）由电脑代下，然后蓝、黑、红
     await settle();
     for (const c of [guest, late]) { humanMove(c); await settle(); }
     const before = boss.gs.moveHistory.length;
@@ -385,8 +428,203 @@ run('电脑棋手测试', async () => {
     const late = client('late2');
     late.session.join(code);
     await settle(20);
-    t('不会接替已出局的电脑', late.session.myColors.join() === '2', late.session.myColors.join());
-    await leaveAll([host, late]);
+    t('先接替房主的队友', late.session.myColors.join() === '1', late.session.myColors.join());
+    const third = client('late3');
+    third.session.join(code);
+    await settle(20);
+    t('不会接替已出局的电脑', third.session.myColors.join() === '2', third.session.myColors.join());
+    await leaveAll([host, late, third]);
+  }
+
+  // ===== 先补电脑、朋友后进大厅：朋友坐到房主的队友位置 =====
+  for (const hostAt of [0, 2]) {
+    const { host, code } = await table(1, { start: false });
+    host.session.fillBots();
+    if (hostAt) host.session.swapWithHost(host.session.seatList()[hostAt].key);
+    const pal = client('pal' + hostAt), foe = client('foe' + hostAt);
+    pal.session.join(code);
+    await settle(20);
+    const team = c => c.gs.teamKey(c.session.plannedColors()[c.session.seatList().findIndex(s => s.key === c.session.key)][0]);
+    t(`[房主在第 ${hostAt + 1} 位] 后进来的朋友和房主同队`, team(pal) === team(host) && level(host).split(',').filter(x => x !== '-').length === 2, level(host));
+    const mine = team(host);
+    foe.session.join(code);
+    await settle(20);
+    t(`[房主在第 ${hostAt + 1} 位] 再来的人不会挤走队友`, team(host) === mine && team(pal) === mine && team(foe) !== mine, level(host));
+    await leaveAll([host, pal, foe]);
+  }
+
+  // ===== 中途主动离开：马上由电脑代下，不用等；回来归还座位 =====
+  {
+    const { host, guests, code, all } = await table(4);
+    const order = [host, guests[1], guests[0], guests[2]];   // 红 绿 蓝 黑
+    humanMove(host);
+    await settle();
+    order[1].session.leave();
+    await settle();
+    t('离开后座位标为电脑代下', host.session.seatList().some(s => s.away && s.bot && s.online && s.colors.join() === '2') && level(guests[0]) === level(host), level(host));
+    t('告诉大家由电脑代下', guests[0].statuses.some(s => /离开了，由电脑代下/.test(s)));
+    await botTurn();
+    await settle();
+    t('不用等 90 秒，电脑马上接着走', host.gs.currentPlayer === 1 && host.gs.getLastMove().player === 2 && sig(guests[0]) === sig(host));
+    // 别人进来不会占走他的座位
+    const other = client('other');
+    other.session.join(code);
+    await settle(20);
+    t('代下的座位留给本人', !other.session.myColors.length && host.engine.botLevel(2) !== null);
+    let h = reload(host);
+    await settle(20);
+    t('房主刷新后仍记得是代下', h.session.seatList().some(s => s.away && s.colors.join() === '2'));
+    const back = client(order[1].name);
+    back.session.join(code);
+    await settle(20);
+    t('本人回来接着自己下', back.session.myColors.join() === '2' && !h.engine.botLevel(2) && !h.session.seatList().some(s => s.away) && sig(back) === sig(h));
+    for (const c of [guests[0], guests[2], h]) { humanMove(c); await settle(); }
+    await advance(5000);
+    t('归还后电脑不再替他走', h.gs.currentPlayer === 2 && back.engine.boardRenderer.isMyTurn());
+
+    // 又离开，直到这一局结束也没回来：下一局不算他
+    back.session.leave();
+    other.session.leave();   // 旁观的人也走，空出一个位置
+    await settle();
+    for (const c of [h, guests[0]]) { c.session.requestResign(); await settle(); if (h.gs.gamePhase !== 'playing') break; }
+    h.session.startMatch();
+    await settle();
+    t('没回来的人下一局不上场，也不留代下的电脑', h.gs.gamePhase === 'playing' && !h.session.seatList().some(s => s.bot || s.away || s.key === back.session.key), level(h));
+    await leaveAll([...all, other, back, h]);
+  }
+
+  // ===== 离开的人自己就叫“电脑3”：之后补电脑仍要分得到名字，否则名册作废 =====
+  {
+    const { host, guests: [guest], code, all } = await table(2, { start: false, settings: TEAM });
+    guest.session.rename('电脑3');
+    host.session.fillBots();
+    host.session.startMatch();
+    await settle();
+    guest.session.leave();
+    await settle();
+    host.session.requestResign();
+    await settle();
+    host.session.fillBots();
+    t('补上的电脑都有名字', host.session.seatList().every(s => typeof s.name === 'string'), host.session.seatList().map(s => s.name).join());
+    const viewer = client('name-viewer');
+    viewer.session.join(code);
+    await settle(20);
+    t('后来的人收得到名册', !!viewer.session.roster && viewer.session.seatList().length === host.session.seatList().length);
+    await leaveAll([...all, viewer]);
+  }
+
+  // ===== 有人求和时对手离开：代下的电脑没表过态，不能就这样和了 =====
+  {
+    const { host, guests: [guest], all } = await table(2);
+    guest.session.view.promptDraw = () => new Promise(() => {});
+    host.session.requestDraw();
+    await settle();
+    guest.session.leave();
+    await settle();
+    t('对手离开不等于同意和棋', host.gs.gamePhase === 'playing' && !host.session.offer);
+    await leaveAll(all);
+  }
+
+  // ===== 房主主动离开：马上交接，两个人也不会卡住 =====
+  for (const bots of [true, false]) {
+    const { host, guests: [guest], code, all } = await table(2, { start: false });
+    if (bots) host.session.fillBots();
+    host.session.startMatch();
+    await settle();
+    humanMove(host);
+    await settle();
+    const before = sig(guest), tag = bots ? '两人加两个电脑' : '两人局';
+    host.session.leave();
+    await settle();
+    t(`[${tag}] 房主离开后对方马上接任`, guest.session.isHost && !guest.session._tentative && sig(guest) === before && !host.session.active);
+    t(`[${tag}] 原房主的座位由电脑代下`, guest.session.seatList().some(s => s.away && s.colors.includes(0)), level(guest));
+    await toHuman(guest);
+    if (guest.gs.currentPlayer !== 0) humanMove(guest);
+    await advance(5000);
+    t(`[${tag}] 对局继续`, guest.gs.moveHistory.length >= 3 && guest.engine.boardRenderer.isMyTurn(), guest.gs.moveHistory.length);
+    await advance(OFFLINE_WAIT_MS);
+    t(`[${tag}] 接任后一直是房主`, guest.session.isHost);
+    const back = client(host.name);
+    back.session.join(code);
+    await settle(20);
+    t(`[${tag}] 原房主回来拿回座位，但不再是房主`, back.session.myColors.includes(0) && !back.session.isHost && guest.session.isHost && sig(back) === sig(guest), back.session.myColors.join());
+    await leaveAll([...all, back]);
+  }
+
+  // ===== 四人局房主离开：其他人立即跟上，不管谁的消息先到 =====
+  for (const late of [false, true]) {
+    const { host, guests, all } = await table(4);
+    humanMove(host);
+    await settle();
+    const slow = guests[1], held = [];
+    // 指定接任者的消息晚到：此时新房主的名册已经先到了
+    if (late) net.drop = m => m.name === 'yield' && m.to === slow.session.selfId && !!held.push(m);
+    const oldHost = host.session.selfId;
+    host.session.room.leave = async () => { setTimeout(() => net.__drop(oldHost), 99); };   // 真实的库发完消息约 0.1 秒后才断开
+    host.session.leave();
+    await settle();
+    if (late) {
+      t('前提：名册先到时还没跟上', held.length === 1 && slow.session.hostId === oldHost);
+      net.drop = null;
+      net.entry(slow.session.selfId).actions.get('yield').onMessage(held[0].data, { peerId: oldHost });
+      await settle();
+    }
+    const boss = guests[0];
+    t(`[通知${late ? '晚到' : '先到'}] 其他人马上认新房主`, boss.session.isHost && guests.every(c => c.session.hostId === boss.session.selfId) && guests.every(c => sig(c) === sig(boss)));
+    for (const c of [guests[1], guests[0], guests[2]]) { humanMove(c); await settle(); }
+    await botTurn();
+    await settle();
+    t(`[通知${late ? '晚到' : '先到'}] 走完一圈，原房主的颜色由电脑走`, boss.gs.currentPlayer === 2 && boss.gs.moveHistory.length === 5 && guests.every(c => sig(c) === sig(boss)), boss.gs.moveHistory.length);
+    await leaveAll(all);
+  }
+
+  // ===== 大厅里房主离开：交给下一位，房间照常能开局；还没收到局面的人不接任 =====
+  {
+    const { host, guests, all } = await table(3, { start: false });
+    host.session.leave();
+    await settle();
+    const [boss, other] = guests;
+    t('大厅里也马上交接', boss.session.isHost && other.session.hostId === boss.session.selfId && boss.session.seatList().length === 2, boss.session.seatList().length);
+    boss.session.startMatch();
+    await settle();
+    t('新房主能开局', boss.session.inProgress() && sig(other) === sig(boss));
+    await leaveAll(all);
+
+    const next = await table(2);
+    humanMove(next.host);
+    await settle();
+    let target = null;
+    net.drop = m => m.name === 'state' && m.to === target;
+    const blank = reload(next.guests[0]);
+    target = blank.session.selfId;
+    await settle(20);
+    next.host.session.leave();
+    await settle();
+    net.drop = null;
+    t('还没收到局面的人不接任', !blank.session.isHost && blank.gs.gamePhase === 'ready');
+    await leaveAll([next.host, blank]);
+  }
+
+  // ===== 2.6 的页面不认识“离开前交接”：不交给它，按掉线处理 =====
+  {
+    const { host, guests: [guest], code, all } = await table(2, { start: false });
+    const hello = guest.session._sendHello;
+    guest.session._sendHello = function () {
+      const { send } = this.actHello;
+      this.actHello.send = (d, to) => send({ name: d.name, bots: true }, to);
+      hello.call(this);
+      this.actHello.send = send;
+    };
+    guest.session.leave();
+    await settle();
+    guest.session.join(code);
+    await settle(20);
+    host.session.startMatch();
+    await settle();
+    host.session.leave();
+    await settle();
+    t('不把房主交给旧版本页面', !guest.session.isHost && guest.session._hostGone);
+    await leaveAll(all);
   }
 
   // ===== 大厅里房主刷新：各人回到原来的位置，没回来的不占名额 =====
@@ -458,7 +696,7 @@ run('电脑棋手测试', async () => {
     const updated = client(guest.name);
     updated.session.join(code);
     await settle(20);
-    t('更新后重新进来就接替电脑', updated.session.myColors.join() === '3' && sig(updated) === sig(host));
+    t('更新后重新进来就接替电脑', updated.session.myColors.join() === '1' && sig(updated) === sig(host), updated.session.myColors.join());
     await leaveAll([...all, updated]);
   }
 
@@ -503,9 +741,15 @@ run('电脑棋手测试', async () => {
     host.session.settings.mode = 'ffa';
     host.session.onSettingsChanged();
     await settle();
-    t('改成混战时移除电脑', level(host) === '-,-' && level(guests[0]) === '-,-' && !host.session.canStart());
+    t('改成混战时电脑还在', level(guests[0]) === '-,-,normal' && host.session.canStart());
     host.session.fillBots();
-    t('混战不能补电脑', level(host) === '-,-');
+    host.session.startMatch();
+    await settle();
+    humanMove(host);
+    await settle();
+    await toHuman(host);
+    await settle();
+    t('联机混战里电脑也会走，两端一致', host.gs.rules.mode === 'ffa' && host.gs.currentPlayer === 1 && sig(guests[0]) === sig(host));
     await leaveAll(all);
   }
 

@@ -4,7 +4,7 @@
  */
 const S = require('./_sim');
 const { client, table, leaveAll, reload, kill, advance, settle, t, run, sig, setup, quietMove, legalMoves, net, store, Protocol } = S;
-const { ONLINE_FAILOVER_MS, ONLINE_FAILOVER_STEP_MS, OFFLINE_SKIP_MS, IDLE_DISCONNECT_MS } = S.OnlineSession;
+const { ONLINE_FAILOVER_MS, ONLINE_FAILOVER_STEP_MS, OFFLINE_WAIT_MS, IDLE_DISCONNECT_MS } = S.OnlineSession;
 
 const confirms = [];
 Utils.confirmModal = msg => { confirms.push(msg); return Promise.resolve(true); };
@@ -205,27 +205,30 @@ run('联机协议测试', async () => {
     await leaveAll([...all, twin]);
   }
 
-  // ===== 离线跳过：按当前离线者计时 =====
+  // ===== 离线满时限由电脑代下：按当前离线者计时，回来归还座位 =====
   {
     const { host, guests: [a, b], all } = await table(3);
-    const SKIP = S.OnlineSession.OFFLINE_SKIP_MS;
     await play(all);                     // 红走完，轮到绿(2)
     kill(b);                             // 绿离线
     await settle();
     t('非房主看到离线', a.session.isColorOffline(2) === true);
-    await advance(SKIP - 1000);
-    t('未到时限不跳过', host.gs.currentPlayer === 2);
+    await advance(OFFLINE_WAIT_MS - 1000);
+    t('未到时限不代下', host.gs.currentPlayer === 2 && !host.engine.botLevel(2));
     await advance(2000);
-    t('到点跳过、不淘汰', host.gs.currentPlayer === 1 && host.gs.pieceCounts[2] > 0 && sig(a) === sig(host));
+    t('到点由电脑代下', host.gs.currentPlayer === 1 && host.gs.getLastMove().player === 2 && sig(a) === sig(host));
 
     // 第二位离线者从头计时
     kill(a);                             // 蓝(1) 正在行棋时离线
     await settle();
-    await advance(SKIP - 2000);
+    await advance(OFFLINE_WAIT_MS - 2000);
     t('新的离线者重新计时', host.gs.currentPlayer === 1, host.gs.currentPlayer);
     await advance(3000);
-    t('其到点也跳过', host.gs.currentPlayer === 0);
-    await leaveAll(all);
+    t('其到点也代下', host.gs.currentPlayer === 0);
+    const back = client(b.name);
+    back.session.join(host.session.roomId);
+    await settle(20);
+    t('回来后归还座位', back.session.myColors.join() === '2' && !host.engine.botLevel(2) && !!host.engine.botLevel(1) && sig(back) === sig(host));
+    await leaveAll([...all, back]);
   }
 
   // ===== 房主刷新：出局/悔棋等结果不回滚 =====
@@ -446,7 +449,7 @@ run('联机协议测试', async () => {
     await advance(ONLINE_FAILOVER_MS + 100);
     t('房主与对手断开后由在座玩家接任', a.session.isHost && b.session.hostId === a.session.selfId);
     while (a.gs.moveHistory.length < 6) {
-      if (mover([a, b])) await play([a, b]); else await advance(OFFLINE_SKIP_MS + 100);
+      if (mover([a, b])) await play([a, b]); else await advance(OFFLINE_WAIT_MS + 1000);
     }
     for (const g of [a, b]) net.__heal(host.session.selfId, g.session.selfId);
     await settle(40);
@@ -500,7 +503,7 @@ run('联机协议测试', async () => {
     const { host, guests: [a, b, c], all } = await table(4, { settings: { mode: 'ffa' } });
     for (const g of [a, b]) net.__cut(host.session.selfId, g.session.selfId);
     await advance(ONLINE_FAILOVER_MS + 100);
-    await advance(OFFLINE_SKIP_MS + 100);
+    await advance(OFFLINE_WAIT_MS + 1000);
     await play([a, b]);
     t('前提：接任者发过动作', a.session.isHost && a.session.seq >= 2, a.session.seq);
     for (const g of [a, b]) net.__heal(host.session.selfId, g.session.selfId);

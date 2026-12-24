@@ -42,7 +42,7 @@ run('联机压力测试', async () => {
           if (moves.length) { who.engine.requestMove(...pick(moves)); done.move++; }
         } else if (host.engine.botLevel(host.gs.currentPlayer)) {
           await advance(BotDriver.BOT_DELAY_MS + 50); done.bot++;
-        } else await advance(S.OnlineSession.OFFLINE_SKIP_MS + 100);
+        } else await advance(S.OnlineSession.OFFLINE_WAIT_MS + 100);
       } else if (r < 0.78) {
         pick([...live]).session.requestUndo(); done.undo++;
       } else if (r < 0.80) {

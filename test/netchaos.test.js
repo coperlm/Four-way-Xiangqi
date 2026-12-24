@@ -4,7 +4,7 @@
  */
 const S = require('./_sim');
 const { OnlineSession, client, table, kill, reload, leaveAll, advance, settle, makeRng, sig, invariant, quietMove, legalMoves, t, run, net, store, Protocol } = S;
-const { OFFLINE_SKIP_MS: SKIP, ONLINE_FAILOVER_MS: FAILOVER, ONLINE_FAILOVER_STEP_MS: STEP } = OnlineSession;
+const { OFFLINE_WAIT_MS: WAIT, ONLINE_FAILOVER_MS: FAILOVER, ONLINE_FAILOVER_STEP_MS: STEP } = OnlineSession;
 
 Utils.confirmModal = () => Promise.resolve(true);
 
@@ -21,7 +21,7 @@ async function play(clients) {
 const synced = clients => clients.every(c => sig(c) === sig(clients[0]));
 
 run('联机混沌测试', async () => {
-  // ===== 房主失联：首选接任者接任，所有人跟随；原房主颜色进入离线跳过 =====
+  // ===== 房主失联：首选接任者接任，所有人跟随；原房主的颜色由电脑代下 =====
   {
     const { host, guests, all } = await table(4);
     const [blue, green, black] = guests;
@@ -36,11 +36,11 @@ run('联机混沌测试', async () => {
     t('其余端认新房主并同步', green.session.hostId === blue.session.selfId && black.session.hostId === blue.session.selfId && synced(guests));
     t('原房主座位保留为离线', blue.session.participants.length === 4 && blue.session.seatList().some(s => s.colors.includes(0) && !s.online));
 
-    // 走满一圈，轮到无人的红方必须被跳过而不是卡死
+    // 走满一圈，轮到无人的红方由电脑代下，不能卡死
     for (let i = 0; i < 3; i++) await play(guests);
     t('轮到原房主的颜色', blue.gs.currentPlayer === 0, blue.gs.currentPlayer);
-    await advance(SKIP + 500);
-    t('原房主回合超时跳过', blue.gs.currentPlayer === 2 && synced(guests), blue.gs.currentPlayer);
+    await advance(WAIT + 1000);
+    t('原房主超时后由电脑代下', blue.gs.currentPlayer === 2 && blue.gs.getLastMove().player === 0 && synced(guests), blue.gs.currentPlayer);
     await leaveAll(guests);
   }
 
@@ -342,7 +342,7 @@ run('联机混沌测试', async () => {
     links.forEach(([a, b]) => net.__cut(a, b));
     await settle();
     await play(all.filter(c => c !== victim));       // 红方（房主）照常走子
-    await advance(SKIP + 5000);
+    await advance(WAIT + 5000);
     t(`[${size}人] 断网者没有接任`, !victim.session.isHost && host.session.isHost);
     const progressed = sig(host);
     links.forEach(([a, b]) => net.__heal(a, b));
@@ -414,7 +414,7 @@ run('联机混沌测试', async () => {
     await leaveAll([blue, back]);
   }
 
-  // ===== 房主刷新后，没回来的当前玩家照常超时跳过 =====
+  // ===== 房主刷新后，没回来的当前玩家照常由电脑代下 =====
   {
     const { host, guests, all } = await table(3);
     await play(all);                                  // 轮到绿
@@ -424,8 +424,8 @@ run('联机混沌测试', async () => {
     await settle();
     const back = reload(host);
     await settle(20);
-    await advance(SKIP + 500);
-    t('刷新后的房主仍会跳过离线回合', back.gs.currentPlayer === 1 && sig(other) === sig(back), back.gs.currentPlayer);
+    await advance(WAIT + 1000);
+    t('刷新后的房主仍会安排电脑代下', back.gs.currentPlayer === 1 && back.gs.moveHistory.length === 2 && sig(other) === sig(back), back.gs.currentPlayer);
     await leaveAll([back, other]);
   }
 
@@ -479,7 +479,7 @@ run('联机混沌测试', async () => {
     await leaveAll(all);
   }
 
-  // ===== 离线玩家在时限内重连：撤销跳过 =====
+  // ===== 离线玩家在时限内重连：不会被电脑代下 =====
   {
     const { host, guests, all } = await table(4);
     await play(all);
@@ -487,13 +487,13 @@ run('联机混沌测试', async () => {
     const record = store.get('room_' + green.name);
     kill(green);
     await settle();
-    await advance(SKIP - 5000);
+    await advance(WAIT - 5000);
     store.set('room_' + green.name, record);
     const back = client(green.name);
     back.session.join(host.session.roomId);
     await settle(20);
     await advance(20000);
-    t('重连撤销自动跳过', host.gs.currentPlayer === 2 && sig(back) === sig(host));
+    t('按时回来就继续自己下', host.gs.currentPlayer === 2 && !host.engine.botLevel(2) && sig(back) === sig(host));
     await leaveAll([...all, back]);
   }
 
@@ -670,7 +670,7 @@ run('联机混沌测试', async () => {
           live.add(back);
           created.push(back);
         } else if (r < 0.92) {
-          await advance(SKIP + 100);
+          await advance(WAIT + 100);
         } else {
           await advance(500 + Math.floor(rng() * 3000));
         }

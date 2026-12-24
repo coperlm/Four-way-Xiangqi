@@ -182,6 +182,18 @@ const listen = server => new Promise(r => server.listen(0, '127.0.0.1', () => r(
     if (newHost) {
       const other = rest.find(p => p !== newHost);
       t('[P2P] 另一端认新房主', await other.wait('window.onlineSession.seatList().filter(s => !s.online).length === 1', 20000) && await converge(rest));
+
+      // 主动离开：交接消息要赶在连接断开之前送到
+      const before = await other.eval(STATE);
+      await newHost.eval('window.onlineSession.leave()');
+      t('[P2P] 房主点离开后对方马上接任', await other.wait('window.onlineSession.isHost && !window.onlineSession._tentative', 3000));
+      t('[P2P] 局面没有丢，离开的人由电脑代下', (await other.eval('window.gameEngine.gameState.moveHistory.length')) >= JSON.parse(before)[5].length
+        && await other.eval('window.onlineSession.seatList().some(s => s.away && s.bot)'));
+      await newHost.eval(`window.onlineSession.join(${J(room)})`);
+      t('[P2P] 回来后归还座位', await newHost.wait('window.onlineSession.roster && window.onlineSession.myColors.length && window.gameEngine.gameState.gamePhase === "playing"', 45000)
+        && await other.eval('window.onlineSession.isHost && !window.onlineSession.seatList().some(s => s.away)') && await converge(rest));
+      await newHost.eval('window.onlineSession.leave()');
+      t('[P2P] 玩家点离开后马上由电脑代下', await other.wait('window.onlineSession.seatList().some(s => s.away && s.bot)', 3000));
     }
     for (const p of [a, b]) t('[P2P] 无页面报错', p.errors.length === 0, p.errors.slice(0, 3).join(' | '));
   } catch (e) {
