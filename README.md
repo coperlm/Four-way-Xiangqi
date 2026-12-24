@@ -14,11 +14,12 @@
 - **友伤**：可开关`允许吃队友棋子`。
 - **求和**：对局中可提议和棋（本地直接和；联机需其余玩家全部同意）。
 - **悔棋 / 吃子**：可多次悔棋，每次记入独立的「悔棋记录」；吃子托盘按颜色展示被吃棋子。
-- **设置**：深色模式、音效（默认开启），自动保存。
+- **设置**：深色模式、音效（默认开启）、棋盘皮肤（木色 / 青玉 / 墨玉 / 湖蓝），自动保存。
 - **记谱**：走子显示为两位数字坐标（如 `95` 即第 9 列第 5 行；10×10 下每位都是一位数，无需分隔符）。
-- **对局回放**：导出为单行编码，导入后按当前「记谱方式」列出走法、逐手查看、可点击跳转。
-- **联机容错**：房主刷新自动续局；房主掉线 20 秒后由在线玩家自动接任。
-- **响应式**：桌面 / 平板 / 安卓手机自适应（窄屏单列、棋盘置顶、触摸友好）。
+- **对局回放**：导出为单行编码，导入后列出走法、逐手查看、可点击跳转。
+- **联机容错**：房主刷新自动续局；房主掉线 20 秒后由仍在线的在座玩家自动接任（除自己外没有其他在座玩家在线时不接任，等房主回来）；离线玩家的回合 90 秒后自动跳过。
+- **响应式**：桌面 / 平板 / 手机自适应（窄屏单列、棋盘置顶、触摸友好）。
+- **安装到手机（PWA）**：安卓用 Chrome 打开网页后选“安装应用 / 添加到主屏幕”，或在对局设置里点“安装到桌面”；装好后本地对战可离线使用。
 - **预备走子（仅四人联机）**：还没轮到你时，可先点自己的子再点目标格（紫色虚线框）；轮到你时自动执行，若那时已不合法或会让你被将军则自动取消。
 
 ## 联机对战（免服务器）
@@ -37,37 +38,48 @@
 
 ## 对局回放
 
-- 导出：`对局记录 → 导出回放`，得到一个单行编码文件 `.xq4`。
-- 导入：`对局记录 → 导入回放`，底部出现控制条可逐手查看、可点击跳转。
+- 导出：`对局记录 → 导出回放`，得到一个单行编码文件 `.xq4`；也可「复制回放文本」直接分享。
+- 导入：`对局记录 → 导入回放`（选文件）或「从文本导入」（粘贴），底部出现控制条可逐手查看、可点击跳转。
 - 文件内含加盐哈希签名：文件被改动过会校验失败、直接拒绝导入。
 
 ## 项目架构
 
 ```
 index.html                 # 页面 + 弹窗
+manifest.json              # PWA 清单
+service-worker.js          # 离线缓存
 styles/style.css           # 全部样式（主题/棋盘/弹窗/响应式）
 js/
+  boot.js                  # 最先执行：提前应用深色模式
   utils/Config.js          # 棋盘/角色/命名/规则常量
   utils/Utils.js           # 工具函数
+  utils/sha256.js          # SHA-256
+  utils/Sound.js           # 音效
   utils/GameStatePersistence.js  # 本地存档（含规则）
+  utils/ice-secrets.js     # TURN 凭据（构建时生成，不入库）
+  board/CoordinateMapper.js  # 坐标换算
+  board/PieceManager.js    # 棋子管理
+  board/BoardRenderer.js   # 棋盘渲染与交互
   game/GameState.js        # 棋盘状态、规则数据、淘汰与排名
   game/RuleValidator.js    # 走法合法性
   game/GameEngine.js       # 流程编排（UI/胜负/历史）
   game/Replay.js           # 回放导出/导入/校验
-  board/{BoardRenderer,CoordinateMapper,PieceManager}.js
+  net/protocol.js          # 联机消息协议
+  net/OnlineView.js        # 联机界面
   net/OnlineSession.js     # 联机（Trystero P2P，房主权威）
   ui/GameInterface.js      # 界面与弹窗
+  ui/Notation.js           # 记谱
+  ui/Settings.js           # 设置
   main.js                  # 入口
-vendor/trystero.nostr.iife.js  # 打包后的 Trystero（无需 CDN）
+  pwa.js                   # Service Worker 注册与“安装到桌面”
+vendor/trystero.nostr.iife.js  # 打包后的 Trystero（无需 CDN，首次联机时加载）
 server.js                  # 局域网静态服务器（可选）
-tools/build-web.js         # 生成 www/（Capacitor 打包用的静态资源暂存，白名单拷贝）
+tools/runtime-assets.js    # 运行时资源清单（服务器与暂存脚本共用）
 tools/stage-site.js        # 生成 .site/（Pages 只发布运行需要的文件 + 引用完整性校验）
-tools/inject-ice.js        # 构建时把 TURN 凭据写成 js/utils/ice-secrets.js（不入库）
-tools/build-vendor.js      # 重建 vendor/trystero.nostr.iife.js（需显式指定版本）
-tools/make-android-icons.sh # 由 assets/icons 生成安卓图标与启动图（ImageMagick）
-capacitor.config.json      # Capacitor 配置（appId / webDir）
-android/                   # Capacitor 生成的安卓工程（Gradle 已定制：版本号、签名）
-test/                      # Node 测试（规则/联机协议/回放/随机化压力）
+tools/inject-ice.js        # 构建时把 TURN 凭据写成 js/utils/ice-secrets.js
+tools/build-vendor.js      # 重建 vendor/trystero.nostr.iife.js（版本已锁定）
+test/                      # Node 测试 + test/e2e/ 真浏览器多端测试
+.github/workflows/         # PR 检查、Pages 部署、打标签发版
 ```
 
 ## 后续工作
@@ -83,6 +95,31 @@ test/                      # Node 测试（规则/联机协议/回放/随机化�
 - 影响面：`BoardRenderer` 需支持“编辑模式”（点击放/取子），`GameState` 需支持从任意局面快照开始；与存档、回放、联机同步都有交互。
 
 ## 开发
+
+需要 **Node.js ≥ 22**。
+
+```bash
+npm ci                 # 安装开发依赖（网页本身零运行时依赖）
+npm run serve          # 本地服务器 http://localhost:8080
+npm test               # Node 测试
+npm run e2e            # 真浏览器多端测试（需要 Chromium，可用 CHROME=/path/to/chrome 指定）
+npm run e2e:p2p        # 同上，但走真实联机库 + WebRTC（信令用本机测试中继，不连公网）
+```
+
+`serve` 也能让同一局域网的手机访问，但 `http://` 的局域网地址不是安全上下文，**那样打开时无法联机**（需要 HTTPS 或 `localhost`）。
+
+### TURN 中继凭据（可选）
+
+不配置时只用 STUN，部分跨运营商网络会连不上。凭据是一个 ICE 服务器数组，来源二选一（环境变量优先）：
+
+- 环境变量 / GitHub Secret `CHESS4P_TURN_JSON`：`[{"urls":"turn:host:443","username":"…","credential":"…"}]`
+- 仓库根目录的 `Metered.txt`：Metered 控制台给的 snippet 原样保存（已在 `.gitignore`）
+
+`serve` / `e2e` 会自动生成 `js/utils/ice-secrets.js`；来源格式不对会直接报错退出。注意凭据会随网页发布，任何人都能看到，介意的话请使用会过期的临时凭据。
+
+### 发版
+
+用 `npm version x.y.z --no-git-tag-version` 改版本号（同时更新 `package.json` 与 `package-lock.json`），推到 `main`，即自动打标签并创建 Release。
 
 最初版本是 [coperlm](https://github.com/coperlm) 和他的小笨模型写的，然后一大堆bug，最后修不好了然后只能暂时扔一边了；于 2026/10/04 使用 Qwen 3.8 Max 大范围重构，使用 DeepSeek V4.1flash 完善细节并修复 bug，最终于 2026/10/06 完成 `v2.2.0` 可用版本。
 

@@ -51,8 +51,6 @@ function makeGame(rules) {
   gs.setRules(rules);
   const pm = new PieceManager(gs);
   const rv = new RuleValidator(gs, pm);
-  gs.ruleValidator = rv;
-  pm.ruleValidator = rv;
   return { gs, pm, rv };
 }
 
@@ -78,24 +76,6 @@ function consistencyError(gs) {
   return null;
 }
 
-/** 与 GameEngine.resolveAfterMove 同逻辑：将被吃一律出局；困毙只在“轮到该方”时判（可连锁） */
-function resolve(gs, rv, koStats) {
-  for (let guard = 0; guard < 8 && gs.gamePhase === 'playing'; guard++) {
-    for (let p = 0; p < 4; p++) {
-      if (!gs.hasKing(p) && !gs.eliminationOrder.includes(p) && !gs.outOfPlay.includes(p)) { gs.eliminatePlayer(p); koStats.captured++; }
-    }
-    if (gs.checkGameEnd()) return true;
-    if (!gs.hasKing(gs.currentPlayer)) { gs.nextPlayer(); continue; }
-    const cur = gs.currentPlayer;
-    if (!gs.currentPlayerStuck(rv)) return false;
-    koStats.stalemate++;
-    gs.eliminatePlayer(cur);
-    if (gs.checkGameEnd()) return true;
-    gs.nextPlayer();
-  }
-  return gs.gamePhase === 'finished';
-}
-
 function playGame(rng, rules, maxPlies) {
   const { gs, rv } = makeGame(rules);
   gs.startGame();
@@ -104,8 +84,11 @@ function playGame(rng, rules, maxPlies) {
   let selfCheckMoves = 0;
   const koStats = { stalemate: 0, captured: 0 };
 
+  const tally = events => {
+    for (const e of events) if (e.type === 'knockout') koStats[e.reason === 'captured' ? 'captured' : 'stalemate']++;
+  };
+
   while (gs.gamePhase === 'playing' && plies < maxPlies) {
-    if (resolve(gs, rv, koStats)) break;
 
     // 枚举当前玩家的全部走法（含“走完会被将军”的走法——本变体允许）
     const p = gs.currentPlayer;
@@ -121,11 +104,10 @@ function playGame(rng, rules, maxPlies) {
 
     const pick = moves[Math.floor(rng() * moves.length)];
     if (rv.wouldBeInCheckAfterMove(pick.x, pick.y, pick.tx, pick.ty, p)) selfCheckMoves++;
-    if (!gs.movePiece(pick.x, pick.y, pick.tx, pick.ty)) { error = 'movePiece 返回 false'; break; }
+    const events = gs.applyMove(pick.x, pick.y, pick.tx, pick.ty);
+    if (!events) { error = 'applyMove 拒绝了合法走法'; break; }
+    tally(events);
     plies++;
-
-    // 走子后先结算（将被吃 / 困毙），再校验自洽
-    resolve(gs, rv, koStats);
     const cErr = consistencyError(gs);
     if (cErr) { error = cErr; break; }
     if (gs.gamePhase !== 'playing') break;

@@ -1,250 +1,396 @@
 /**
- * 真浏览器多端 E2E（免依赖，直接用系统 chromium + 原生 CDP）
- * 运行: npm run e2e    或    node test/e2e/run.js
+ * 真浏览器端到端测试（系统 chromium + 原生 CDP，零依赖）
+ * 运行: npm run e2e    （CHROME=/path/to/chrome 可覆盖浏览器）
  *
- * 起一个 headless chromium，开**互相隔离的浏览器上下文**（各自独立 localStorage → 不同身份），
- * 加载同一测试页面（test/e2e/transport.js 顶替 vendor Trystero，消息由本驱动中转，**完全离线**），
- * 跑真实联机流程：房主建房 → 客户端 ?room= 加入 → 开局 → 双方各在真实棋盘上点着走一手 →
- * 客户端掉线 → 重连追平。断言：跨端局面/回合一致、真实 DOM 渲染同步、重连后追平、无页面报错。
- * 这是对“自己开多窗口手测”的自动化替代。需要本机有 chromium（CHROME=/path 可覆盖）。
+ * 起一个只监听本机的静态服务（server.js），开多个**互相隔离**的浏览器上下文（各自独立
+ * localStorage → 不同身份）。联机库的脚本请求被拦截并换成 test/e2e/transport.js，
+ * 页面间消息由本驱动中转，完全离线。页面本身（含 CSP、按需加载、真实 DOM 与事件）原样运行。
  */
 const { spawn } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { createServer } = require('../../server.js');
 
-const ROOT = path.join(__dirname, '..', '..');
 const CHROME = process.env.CHROME || '/usr/bin/chromium';
-const VENDOR_TAG = '<script src="vendor/trystero.nostr.iife.js"></script>';
-const TEST_TAG = '<script src="test/e2e/transport.js"></script>';
+const VENDOR = 'vendor/trystero.nostr.iife.js';
+const TRANSPORT = fs.readFileSync(path.join(__dirname, 'transport.js'));
 
 let pass = 0, fail = 0; const failures = [];
-const t = (name, cond, extra) => { if (cond) pass++; else { fail++; failures.push(name + (extra ? '  -> ' + extra : '')); } };
+const t = (name, cond, extra) => { if (cond) pass++; else { fail++; failures.push(name + (extra !== undefined ? '  -> ' + extra : '')); } };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+const J = JSON.stringify;
 
 class CDP {
   constructor(url) { this.ws = new WebSocket(url); this.id = 0; this.pending = new Map(); this.handlers = []; }
-  open() { return new Promise((res, rej) => { this.ws.onopen = res; this.ws.onerror = rej; this.ws.onmessage = e => { let m; try { m = JSON.parse(e.data); } catch (_) { return; } this._on(m); }; }); }
+  open() {
+    return new Promise((res, rej) => {
+      this.ws.onopen = res; this.ws.onerror = rej;
+      this.ws.onmessage = e => this._on(JSON.parse(e.data));
+    });
+  }
   _on(m) {
-    if (m.id && this.pending.has(m.id)) { const p = this.pending.get(m.id); this.pending.delete(m.id); m.error ? p.rej(new Error(JSON.stringify(m.error))) : p.res(m.result); }
-    else { for (const h of this.handlers) { try { h(m); } catch (e) {} } }
+    if (m.id && this.pending.has(m.id)) {
+      const p = this.pending.get(m.id); this.pending.delete(m.id);
+      m.error ? p.rej(new Error(J(m.error))) : p.res(m.result);
+    } else for (const h of this.handlers) h(m);
   }
   send(method, params = {}, sessionId) {
     return new Promise((res, rej) => {
       const id = ++this.id; this.pending.set(id, { res, rej });
-      const msg = { id, method, params }; if (sessionId) msg.sessionId = sessionId;
-      this.ws.send(JSON.stringify(msg));
+      this.ws.send(J({ id, method, params, sessionId }));
     });
   }
-  on(fn) { this.handlers.push(fn); }
-  close() { try { this.ws.close(); } catch (e) {} }
 }
 
-const MOVE_IIFE = `(() => {
-  const gs = window.gameEngine.gameState; if (gs.gamePhase !== 'playing') return 'phase';
-  const cp = gs.currentPlayer;
-  if (!(window.onlineSession.myColors || []).includes(cp)) return 'not-my-turn';
-  const click=(x,y)=>{const c=document.getElementById('cell-'+x+'-'+y); if(c) c.dispatchEvent(new MouseEvent('click',{bubbles:true}));};
-  const rv = window.gameEngine.ruleValidator;
-  for (let x=0;x<10;x++) for (let y=0;y<10;y++){ const p=gs.board[x][y]; if(!p||p.player!==cp) continue;
-    const mv=rv.getValidMoves(x,y); if(mv.length){ click(x,y); click(mv[0].x, mv[0].y); return 'moved:'+x+','+y+'>'+mv[0].x+','+mv[0].y; } }
-  return 'no-legal';
-})()`;
-
 (async () => {
-  const idx = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
-  if (!idx.includes(VENDOR_TAG)) throw new Error('index.html 里找不到 Trystero 脚本标签（结构变了？）');
-  const pagePath = path.join(ROOT, '_e2e_page.html');
-  fs.writeFileSync(pagePath, idx.replace(VENDOR_TAG, TEST_TAG));
-  const pageUrl = 'file://' + pagePath;
-
+  const server = createServer();
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  const BASE = `http://127.0.0.1:${server.address().port}/`;
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'chess-e2e-'));
   const child = spawn(CHROME, [
     '--headless=new', '--disable-gpu', '--no-sandbox', '--no-first-run', '--disable-extensions',
     '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--window-size=1200,900', 'about:blank'
   ], { stdio: 'ignore' });
-
   let cdp = null;
-  const pages = {};     // sessionId -> { id, rooms:Set, errors:[] }
-  const rooms = {};     // roomId -> Set<sessionId>
-  const cleanup = () => {
-    try { if (cdp) cdp.close(); } catch (e) {}
-    try { child.kill('SIGKILL'); } catch (e) {}
-    try { fs.rmSync(profile, { recursive: true, force: true }); } catch (e) {}
-    try { fs.rmSync(pagePath, { force: true }); } catch (e) {}
-  };
+
+  const pages = new Map();    // sessionId -> page
+  const rooms = new Map();    // roomId -> Set<page>
 
   try {
     const portFile = path.join(profile, 'DevToolsActivePort');
     let port = null;
-    for (let i = 0; i < 100 && !port; i++) { try { port = parseInt(fs.readFileSync(portFile, 'utf8').split('\n')[0], 10) || null; } catch (e) { await sleep(100); } }
+    for (let i = 0; i < 100 && !port; i++) {
+      try { port = parseInt(fs.readFileSync(portFile, 'utf8').split('\n')[0], 10) || null; } catch (e) { await sleep(100); }
+    }
     if (!port) throw new Error('chromium 未就绪（DevToolsActivePort 未出现）');
-    const ver = await (await fetch(`http://127.0.0.1:${port}/json/version`)).json();
-    cdp = new CDP(ver.webSocketDebuggerUrl);
+    const version = await (await fetch(`http://127.0.0.1:${port}/json/version`)).json();
+    cdp = new CDP(version.webSocketDebuggerUrl);
     await cdp.open();
 
-    const evalOn = async (sid, expr) => {
-      const r = await cdp.send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true }, sid);
-      if (r.exceptionDetails) throw new Error('页面执行异常: ' + JSON.stringify(r.exceptionDetails.exception || r.exceptionDetails.text));
-      return r.result ? r.result.value : undefined;
+    const callOp = (page, expr) => cdp.send('Runtime.evaluate', { expression: expr }, page.sid).catch(() => {});
+
+    /** 页面离开房间（主动离开 / 刷新 / 关闭） */
+    const leaveRoom = (page, roomId) => {
+      const members = rooms.get(roomId);
+      if (!members || !members.delete(page)) return;
+      page.rooms.delete(roomId);
+      for (const other of members) callOp(other, `window.__t.peerLeave(${J(roomId)}, ${J(page.peer)})`);
     };
-    const waitFor = async (sid, expr, ms = 8000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { try { if (await evalOn(sid, `!!(${expr})`)) return true; } catch (e) {} await sleep(80); } return false; };
-    const callOp = (sid, expr) => { cdp.send('Runtime.evaluate', { expression: expr }, sid).catch(() => {}); };
+    const dropAll = page => { for (const roomId of [...page.rooms]) leaveRoom(page, roomId); };
 
-    function handleBus(fromSid, payload) {
-      let m; try { m = JSON.parse(payload); } catch (e) { return; }
-      const me = pages[fromSid]; if (!me) return;
+    const handleBus = (page, m) => {
       if (m.t === 'join') {
-        const members = (rooms[m.roomId] = rooms[m.roomId] || new Set());
-        me.rooms.add(m.roomId);
+        page.peer = m.peer;
+        const members = rooms.get(m.roomId) || rooms.set(m.roomId, new Set()).get(m.roomId);
+        page.rooms.add(m.roomId);
         for (const other of members) {
-          const op = pages[other]; if (!op) continue;
-          callOp(other, `window.__t.peerJoin(${JSON.stringify(m.roomId)}, ${JSON.stringify(me.id)})`);
-          callOp(fromSid, `window.__t.peerJoin(${JSON.stringify(m.roomId)}, ${JSON.stringify(op.id)})`);
+          callOp(other, `window.__t.peerJoin(${J(m.roomId)}, ${J(page.peer)})`);
+          callOp(page, `window.__t.peerJoin(${J(m.roomId)}, ${J(other.peer)})`);
         }
-        members.add(fromSid);
+        members.add(page);
       } else if (m.t === 'msg') {
-        for (const other of (rooms[m.roomId] || [])) {
-          if (other === fromSid) continue;
-          const op = pages[other]; if (!op) continue;
-          if (m.target && op.id !== m.target) continue;
-          callOp(other, `window.__t.msg(${JSON.stringify(m.roomId)},${JSON.stringify(m.action)},${JSON.stringify(m.data)},${JSON.stringify(me.id)},${JSON.stringify(m.target || null)})`);
+        for (const other of rooms.get(m.roomId) || []) {
+          if (other === page || (m.target && other.peer !== m.target)) continue;
+          callOp(other, `window.__t.msg(${J(m.roomId)},${J(m.action)},${J(m.data)},${J(page.peer)})`);
         }
-      } else if (m.t === 'leave') {
-        const members = rooms[m.roomId] || new Set();
-        members.delete(fromSid); me.rooms.delete(m.roomId);
-        for (const other of members) { if (pages[other]) callOp(other, `window.__t.peerLeave(${JSON.stringify(m.roomId)}, ${JSON.stringify(me.id)})`); }
-      }
-    }
-    /** 页面消失（掉线）：向同房间其它页面广播 peerLeave */
-    function dropPage(sid) {
-      const me = pages[sid]; if (!me) return;
-      for (const roomId of me.rooms) {
-        (rooms[roomId] || new Set()).delete(sid);
-        for (const other of (rooms[roomId] || [])) if (pages[other]) callOp(other, `window.__t.peerLeave(${JSON.stringify(roomId)}, ${JSON.stringify(me.id)})`);
-      }
-      delete pages[sid];
-    }
+      } else if (m.t === 'leave') leaveRoom(page, m.roomId);
+    };
 
-    const newPage = async (browserContextId, peerId, url) => {
+    cdp.handlers.push(msg => {
+      const page = pages.get(msg.sessionId);
+      if (!page) return;
+      const p = msg.params;
+      if (msg.method === 'Runtime.exceptionThrown') {
+        const d = p.exceptionDetails || {};
+        page.errors.push('exception: ' + ((d.exception && (d.exception.description || d.exception.value)) || d.text));
+      } else if (msg.method === 'Runtime.consoleAPICalled' && p.type === 'error') {
+        page.errors.push('console.error: ' + (p.args || []).map(a => a.value || a.description || '').join(' '));
+      } else if (msg.method === 'Log.entryAdded' && p.entry.level === 'error') {
+        page.errors.push('log: ' + p.entry.text + ' ' + (p.entry.url || ''));
+      } else if (msg.method === 'Runtime.bindingCalled' && p.name === '__cdpSend') {
+        handleBus(page, JSON.parse(p.payload));
+      } else if (msg.method === 'Fetch.requestPaused') {
+        const reply = p.request.url.endsWith(VENDOR)
+          ? ['Fetch.fulfillRequest', { requestId: p.requestId, responseCode: 200, responseHeaders: [{ name: 'Content-Type', value: 'text/javascript' }], body: TRANSPORT.toString('base64') }]
+          : ['Fetch.continueRequest', { requestId: p.requestId }];
+        cdp.send(reply[0], reply[1], msg.sessionId).catch(() => {});
+      } else if (msg.method === 'Page.frameStartedLoading' && p.frameId === page.targetId) {
+        dropAll(page);   // 刷新/跳转：旧页面的连接消失
+      }
+    });
+
+    const READY = 'window.onlineSession && window.gameEngine && document.querySelectorAll(".chess-cell").length === 100';
+
+    const newPage = async (context, url = BASE, extra = {}) => {
+      const browserContextId = context || (await cdp.send('Target.createBrowserContext')).browserContextId;
       const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank', browserContextId });
       const { sessionId } = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
-      await cdp.send('Runtime.enable', {}, sessionId);
-      await cdp.send('Page.enable', {}, sessionId);
+      const page = { sid: sessionId, targetId, context: browserContextId, peer: null, rooms: new Set(), errors: [] };
+      pages.set(sessionId, page);
+      for (const domain of ['Runtime.enable', 'Page.enable', 'Log.enable']) await cdp.send(domain, {}, sessionId);
       await cdp.send('Runtime.addBinding', { name: '__cdpSend' }, sessionId);
-      pages[sessionId] = { id: peerId, rooms: new Set(), errors: [] };
-      cdp.on(msg => {
-        if (msg.sessionId !== sessionId) return;
-        if (msg.method === 'Runtime.exceptionThrown') {
-          const d = msg.params.exceptionDetails || {};
-          pages[sessionId] && pages[sessionId].errors.push('exception: ' + ((d.exception && (d.exception.description || d.exception.value)) || d.text));
-        } else if (msg.method === 'Runtime.consoleAPICalled' && msg.params.type === 'error') {
-          pages[sessionId] && pages[sessionId].errors.push('console.error: ' + (msg.params.args || []).map(a => a.value || a.description || '').join(' '));
-        } else if (msg.method === 'Runtime.bindingCalled' && msg.params.name === '__cdpSend') {
-          handleBus(sessionId, msg.params.payload);
-        }
-      });
+      await cdp.send('Network.enable', {}, sessionId);
+      await cdp.send('Network.setBypassServiceWorker', { bypass: true }, sessionId);
+      await cdp.send('Fetch.enable', { patterns: [{ urlPattern: '*' + VENDOR }] }, sessionId);
+      if (extra.viewport) await cdp.send('Emulation.setDeviceMetricsOverride', extra.viewport, sessionId);
       await cdp.send('Page.navigate', { url }, sessionId);
-      return { sessionId, targetId, id: peerId };
+
+      page.eval = async expression => {
+        const r = await cdp.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, sessionId);
+        if (r.exceptionDetails) throw new Error('页面执行异常: ' + J(r.exceptionDetails.exception || r.exceptionDetails.text));
+        return r.result ? r.result.value : undefined;
+      };
+      page.wait = async (expr, ms = 8000) => {
+        const t0 = Date.now();
+        while (Date.now() - t0 < ms) {
+          try { if (await page.eval(`!!(${expr})`)) return true; } catch (e) { /* 页面跳转中 */ }
+          await sleep(60);
+        }
+        return false;
+      };
+      page.click = async selector => {
+        const box = await page.eval(`(() => { const el = document.querySelector(${J(selector)}); if (!el) return null; el.scrollIntoView({block:'center',inline:'center'}); const r = el.getBoundingClientRect(); return {x: r.x + r.width / 2, y: r.y + r.height / 2}; })()`);
+        if (!box) throw new Error('找不到元素 ' + selector);
+        for (const type of ['mousePressed', 'mouseReleased']) {
+          await cdp.send('Input.dispatchMouseEvent', { type, x: box.x, y: box.y, button: 'left', clickCount: 1 }, sessionId);
+        }
+      };
+      page.move = async (fx, fy, tx, ty) => { await page.click(`#cell-${fx}-${fy}`); await page.click(`#cell-${tx}-${ty}`); };
+      page.reload = async () => { dropAll(page); await cdp.send('Page.reload', {}, sessionId); await sleep(150); await page.wait(READY); };
+      page.close = async () => { dropAll(page); pages.delete(sessionId); await cdp.send('Target.closeTarget', { targetId }); };
+      await page.wait(READY);
+      return page;
     };
-    const READY = "window.onlineSession && window.gameInterface && window.gameEngine && document.querySelectorAll('.chess-cell').length === 100";
-    const snap = sid => evalOn(sid, 'window.gameEngine.gameState.moveHistory.length + "|" + window.gameEngine.gameState.currentPlayer');
 
-    // ---- 场景 ----
-    const hostCtx = (await cdp.send('Target.createBrowserContext')).browserContextId;
-    const cliCtx = (await cdp.send('Target.createBrowserContext')).browserContextId;
+    const STATE = 'JSON.stringify((s => [s.phase,s.cp,s.turn,s.winner,s.draw,s.elim,s.pieces,s.moves,s.undos])(window.gameEngine.gameState.serialize()))';
+    const same = async list => {
+      const states = await Promise.all(list.map(p => p.eval(STATE)));
+      return states.every(s => s === states[0]);
+    };
+    const converge = async (list, ms = 4000) => {
+      const t0 = Date.now();
+      while (Date.now() - t0 < ms) { if (await same(list)) return true; await sleep(80); }
+      return false;
+    };
+    const PIECES = 'document.querySelectorAll("#chessBoard .chess-piece").length';
+    const STATE_PIECES = 'window.gameEngine.gameState.board.flat().filter(Boolean).length';
+    const startLocal = async page => { await page.click('#modeLocalBtn'); await page.click('#startLocalBtn'); };
+    const hideModals = page => page.eval('document.querySelectorAll(".modal-overlay").forEach(m => m.classList.add("hidden"))');
 
-    const host = await newPage(hostCtx, 'peer1', `${pageUrl}?_peer=peer1`);
-    t('[E2E] 房主页加载应用', await waitFor(host.sessionId, READY));
+    // ================= 本地对局 =================
+    {
+      const p = await newPage();
+      t('[本地] 首屏不下载联机库', (await p.eval('typeof Trystero')) === 'undefined');
+      await startLocal(p);
+      await p.move(0, 6, 0, 5);
+      t('[本地] 真实点击走子', (await p.eval('window.gameEngine.gameState.moveHistory.length')) === 1);
 
-    const roomId = await evalOn(host.sessionId, '(window.onlineSession._onCreate(), window.onlineSession.roomId)');
-    t('[E2E] 房主创建房间', !!roomId, 'roomId=' + roomId);
+      // 键盘走子：聚焦格子 → 回车选子 → 方向键 → 回车落子
+      const key = async (name, code, keyCode) => {
+        for (const type of ['rawKeyDown', 'keyUp']) {
+          await cdp.send('Input.dispatchKeyEvent', { type, key: name, code, windowsVirtualKeyCode: keyCode }, p.sid);
+        }
+      };
+      await p.eval('document.getElementById("cell-9-6").focus()');
+      await key('Enter', 'Enter', 13);
+      await key('ArrowUp', 'ArrowUp', 38);
+      t('[键盘] 方向键移动焦点', (await p.eval('document.activeElement.id')) === 'cell-9-5');
+      await key('Enter', 'Enter', 13);
+      t('[键盘] 回车选子并落子', await p.wait('window.gameEngine.gameState.moveHistory.length === 2'));
+      t('[键盘] 格子有无障碍名称', /绿方/.test(await p.eval('document.getElementById("cell-9-5").getAttribute("aria-label")')));
 
-    const cli = await newPage(cliCtx, 'peer2', `${pageUrl}?room=${encodeURIComponent(roomId)}&_peer=peer2`);
-    t('[E2E] 客户端页加载应用', await waitFor(cli.sessionId, READY));
-    t('[E2E] 客户端经 ?room= 自动加入', await waitFor(cli.sessionId, 'window.onlineSession.active === true'));
-    t('[E2E] 房主看到 2 名参与者', await waitFor(host.sessionId, 'window.onlineSession.participants.length >= 2', 6000));
+      // 鼠标拖拽走子
+      const mid = id => p.eval(`(() => { const r = document.getElementById(${J(id)}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+      const mouse = (type, point, extra) => cdp.send('Input.dispatchMouseEvent', { type, x: point.x, y: point.y, button: 'left', ...extra }, p.sid);
+      const fromPoint = await p.eval('(() => { const gs = window.gameEngine.gameState; const piece = gs.board.flat().find(q => q && q.player === gs.currentPlayer && q.type === "pawn" && window.gameEngine.ruleValidator.getValidMoves(q.x, q.y).length); const m = window.gameEngine.ruleValidator.getValidMoves(piece.x, piece.y)[0]; return [piece.x, piece.y, m.x, m.y]; })()');
+      const a = await mid(`cell-${fromPoint[0]}-${fromPoint[1]}`), b = await mid(`cell-${fromPoint[2]}-${fromPoint[3]}`);
+      await mouse('mousePressed', a, { clickCount: 1 });
+      await mouse('mouseMoved', { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, { buttons: 1 });
+      await mouse('mouseMoved', b, { buttons: 1 });
+      await mouse('mouseReleased', b, { clickCount: 1 });
+      t('[拖拽] 按住拖到目标格走子', await p.wait('window.gameEngine.gameState.moveHistory.length === 3'));
+      t('[拖拽] 不残留跟随影子', (await p.eval('document.querySelectorAll(".drag-ghost").length')) === 0);
 
-    await evalOn(host.sessionId, 'window.onlineSession.startMatch()');
-    t('[E2E] 开局后客户端进入对局', await waitFor(cli.sessionId, 'window.onlineSession.started === true && window.gameEngine.gameState.gamePhase === "playing"', 8000));
+      // 重开一局造一个吃子局面走到位，刷新 → 继续 → 悔棋
+      await p.eval(`(() => { const ge = window.gameEngine; ge.newGame({ mode: 'team' }); const gs = ge.gameState;
+        const pawn = gs.board[9][6]; gs.board[9][6] = null; gs.setPiece(0, 4, pawn);
+        ge.boardRenderer.renderPieces(); })()`);
+      await hideModals(p);
+      await p.move(0, 6, 0, 5);
+      await p.move(9, 7, 7, 9).catch(() => {});
+      await p.eval(`(() => { const ge = window.gameEngine, gs = ge.gameState; gs.currentPlayer = 0; ge.requestMove(0, 5, 0, 4); })()`);
+      t('[本地] 吃子成立', (await p.eval('!!window.gameEngine.gameState.getLastMove().captured')));
+      await p.reload();
+      t('[读档] 弹出续局询问', await p.wait('!document.getElementById("confirmModal").classList.contains("hidden")'));
+      await p.click('#confirmModalOk');
+      await hideModals(p);
+      await p.click('#undoBtn');
+      await p.click('#confirmModalOk');
+      t('[读档] 悔棋后画面与状态一致', await p.wait(`${PIECES} === ${STATE_PIECES} && ${STATE_PIECES} === 40`), await p.eval(`${PIECES} + "/" + ${STATE_PIECES}`));
+      t('[读档] 状态栏回合号正常', /第\d+回合/.test(await p.eval('document.getElementById("gameStatus").textContent')));
 
-    // 房主走一手（真实 DOM 事件）
-    const hostMove = await evalOn(host.sessionId, MOVE_IIFE);
-    t('[E2E] 房主在真实棋盘走出一手', String(hostMove).startsWith('moved:'), 'r=' + hostMove);
-    await sleep(700);
-    t('[E2E] 走子后两端局面/回合一致', (await snap(host.sessionId)) === (await snap(cli.sessionId)), `${await snap(host.sessionId)} vs ${await snap(cli.sessionId)}`);
-    // 客户端“真实渲染”同步：落点格确实出现了棋子
-    if (String(hostMove).startsWith('moved:')) {
-      const to = String(hostMove).slice(6).split('>')[1].split(',');
-      t('[E2E] 客户端 DOM 已渲染落子', await evalOn(cli.sessionId, `!!document.getElementById('cell-${to[0]}-${to[1]}').querySelector('.chess-piece')`));
+      // ESC 关闭续局询问后不删档
+      await p.reload();
+      await p.wait('!document.getElementById("confirmModal").classList.contains("hidden")');
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }, p.sid);
+      await p.eval('Utils.confirmModal("下一个确认框"); 1');
+      t('[读档] ESC 后存档仍在', await p.eval('!!localStorage.getItem("chess_game_state")'));
+      await p.eval('Utils.dismissConfirm()');
+
+      // 混战吃将：画面上不得残留
+      await hideModals(p);
+      await p.eval(`(() => { const ge = window.gameEngine; ge.newGame({ mode: 'ffa' });
+        const gs = ge.gameState, rook = gs.board[0][8]; gs.board[0][8] = null; gs.board[0][3] = null; gs.board[0][2] = null;
+        gs.setPiece(0, 1, rook); ge.boardRenderer.renderPieces(); })()`);
+      await hideModals(p);
+      await p.move(0, 1, 0, 0);
+      t('[吃将] 出局方棋子从画面消失', await p.wait('document.querySelectorAll("#chessBoard .chess-piece[data-player=\\"3\\"]").length === 0'));
+      t('[吃将] 有横幅', /将帅被吃/.test(await p.eval('document.getElementById("eventBannerText").textContent')));
+
+      // 回放：恶意文件拒收；复制/粘贴往返
+      const evil = await p.eval(`(() => { const body = btoa(JSON.stringify({v:1,r:{},moves:[['<img src=x onerror="window.__pwned=1">',0,0,0]],elim:[],rem:[]}));
+        const text = body + '.' + sha256Hex(Config.SIGN_SALT + '|' + body); window.replay.importText(text); return !!window.__pwned || window.replay.active; })()`);
+      t('[回放] 签名正确的恶意内容不执行也不进入', evil === false);
+      // 回放从标准开局重建：先开一局正常对局再导出
+      await hideModals(p);
+      await p.eval('window.gameEngine.newGame({ mode: "team" })');
+      await p.move(0, 6, 0, 5);
+      await p.eval('document.getElementById("replayModal").classList.remove("hidden")');
+      await p.eval('document.getElementById("replayText").value = window.replay.exportText()');
+      await p.click('#replayPasteBtn');
+      t('[回放] 从文本导入进入回放', await p.wait('window.replay.active === true'));
+      await p.click('#replayLastBtn');
+      await p.click('#replayExitBtn');
+      t('[回放] 退出后回到实时局面', (await p.eval('window.gameEngine.boardRenderer.gameState === window.gameEngine.gameState')));
+
+      t('[本地] 无页面报错', p.errors.filter(e => !/ice-secrets/.test(e)).length === 0, p.errors.slice(0, 3).join(' | '));
+      await p.close();
     }
 
-    // 客户端走一手（双向）
-    const cliMove = await evalOn(cli.sessionId, MOVE_IIFE);
-    t('[E2E] 客户端也能走一手', String(cliMove).startsWith('moved:'), 'r=' + cliMove);
-    await sleep(700);
-    t('[E2E] 客户端走子后两端仍一致', (await snap(host.sessionId)) === (await snap(cli.sessionId)), `${await snap(host.sessionId)} vs ${await snap(cli.sessionId)}`);
+    // ================= 触摸：滑动不走子，轻点走子 =================
+    {
+      const p = await newPage(null, BASE, { viewport: { width: 390, height: 844, deviceScaleFactor: 2, mobile: true } });
+      await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true }, p.sid);
+      await startLocal(p);
+      const center = id => p.eval(`(() => { const r = document.getElementById(${J(id)}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+      const touch = (type, point) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: point ? [point] : [] }, p.sid);
+      const tap = async id => { await touch('touchStart', await center(id)); await touch('touchEnd'); await sleep(80); };
+      await tap('cell-0-6');
+      const to = await center('cell-0-5');
+      await touch('touchStart', to);
+      for (let i = 1; i <= 6; i++) await touch('touchMove', { x: to.x, y: to.y - i * 30 });
+      await touch('touchEnd');
+      await sleep(300);
+      t('[触摸] 从可走点起手上划不走子', (await p.eval('window.gameEngine.gameState.moveHistory.length')) === 0);
+      await p.eval('window.scrollTo(0, 0)');
+      if (!(await p.eval('!!window.gameEngine.gameState.selectedPiece'))) await tap('cell-0-6');
+      await tap('cell-0-5');
+      t('[触摸] 轻点走子', await p.wait('window.gameEngine.gameState.moveHistory.length === 1'));
+      await p.close();
+    }
 
-    // 客户端“掉线” → 房主看到离线
-    await cdp.send('Target.closeTarget', { targetId: cli.targetId }).catch(() => {});
-    dropPage(cli.sessionId);
-    t('[E2E] 掉线后房主看到该席位离线', await waitFor(host.sessionId, 'window.onlineSession.participants.some(p => p.id === null)', 6000));
+    // ================= 联机 =================
+    {
+      const host = await newPage();
+      await host.click('#modeOnlineBtn');
+      await host.click('#createRoomBtn');
+      t('[联机] 按需加载联机库并建房', await host.wait('window.onlineSession.active && window.onlineSession.roomId'));
+      const room = await host.eval('window.onlineSession.roomId');
 
-    // 同上下文重连（同 token → 回到原席位）→ 快照追平
-    const cli2 = await newPage(cliCtx, 'peer3', `${pageUrl}?room=${encodeURIComponent(roomId)}&_peer=peer3`);
-    t('[E2E] 重连页加载', await waitFor(cli2.sessionId, READY));
-    t('[E2E] 重连后席位恢复在线', await waitFor(host.sessionId, 'window.onlineSession.participants.every(p => p.id !== null)', 8000));
-    await sleep(500);
-    t('[E2E] 重连后局面追平房主', (await snap(cli2.sessionId)) === (await snap(host.sessionId)), `${await snap(cli2.sessionId)} vs ${await snap(host.sessionId)}`);
+      const guests = [];
+      for (let i = 0; i < 3; i++) {
+        // 第一个经邀请链接，第二个经房间号输入框
+        let g;
+        if (i === 1) {
+          g = await newPage();
+          await g.click('#modeOnlineBtn');
+          await g.eval(`document.getElementById("joinRoomInput").value = ${J(room)}`);
+          await g.click('#joinRoomBtn');
+        } else g = await newPage(null, `${BASE}?room=${room}`);
+        guests.push(g);
+        t(`[联机] 玩家${i + 1} 加入`, await host.wait(`window.onlineSession.participants.filter(p => p.id).length === ${i + 2}`));
+      }
+      const all = [host, ...guests];
+      await host.click('#startOnlineBtn');
+      for (const g of guests) await g.wait('window.gameEngine.gameState.gamePhase === "playing"');
+      t('[联机] 开局后四端一致', await converge(all));
+      t('[联机] 非房主可用预备走子', await guests[0].eval('window.gameEngine.boardRenderer._premoveEnabled()'));
 
-    // ---- 房间号加入（APK 内没有可点的邀请链接，这是唯一入口，必须走真实 UI 验证）----
-    const host2Ctx = (await cdp.send('Target.createBrowserContext')).browserContextId;
-    const joinCtx = (await cdp.send('Target.createBrowserContext')).browserContextId;
+      // 绿方预备走子，红方走完后自动执行
+      const byColor = {};
+      for (const p of all) byColor[await p.eval('window.onlineSession.myColors[0]')] = p;
+      await byColor[2].move(9, 6, 9, 5);
+      await byColor[0].move(0, 6, 0, 5);
+      t('[联机] 预备走子自动执行并同步', await byColor[0].wait('window.gameEngine.gameState.moveHistory.length === 2') && await converge(all));
 
-    const host2 = await newPage(host2Ctx, 'peer4', `${pageUrl}?_peer=peer4`);
-    t('[E2E] 第二房主页加载', await waitFor(host2.sessionId, READY));
-    await evalOn(host2.sessionId, "document.getElementById('createRoomBtn').click()");
-    const room2 = await evalOn(host2.sessionId, 'window.onlineSession.roomId');
-    t('[E2E] 点「创建房间」按钮建房', !!room2, 'roomId=' + room2);
-    t('[E2E] 大厅显示房间号', (await evalOn(host2.sessionId, "document.getElementById('lobbyRoomCode').textContent.trim()")) === room2);
+      // 房主刷新
+      await host.reload();
+      t('[联机] 房主刷新后仍是房主、局面原样', await host.wait('window.onlineSession.isHost && window.gameEngine.gameState.moveHistory.length === 2') && await converge(all), await host.eval(STATE));
+      t('[联机] 玩家认回房主', await guests[0].wait('window.onlineSession.seatList().every(s => s.online)'));
 
-    const joiner = await newPage(joinCtx, 'peer5', `${pageUrl}?_peer=peer5`);
-    t('[E2E] 加入方页加载', await waitFor(joiner.sessionId, READY));
+      // 恶意成员：踢人/快照伪造无效
+      await byColor[2].eval(`(() => { const s = window.onlineSession; s.actKick.send({}); s.actState.send({ term: 99, seq: 9e15, gameId: s.gameId, startedAt: null, elapsed: 0, game: Object.assign(window.gameEngine.gameState.serialize(), { phase: 'finished' }) }); })()`);
+      await sleep(400);
+      t('[联机] 成员伪造房主消息无效', (await host.eval('window.gameEngine.gameState.gamePhase')) === 'playing'
+        && (await byColor[1].eval('window.onlineSession.active && window.gameEngine.gameState.gamePhase === "playing"')));
 
-    // 非法房间号不该建立会话
-    await evalOn(joiner.sessionId, `(() => {
-      document.getElementById('joinRoomInput').value = '!!';
-      document.getElementById('joinRoomBtn').click();
-    })()`);
-    t('[E2E] 非法房间号不加入', (await evalOn(joiner.sessionId, 'window.onlineSession.active')) === false);
+      // 聊天内容只当文本
+      await byColor[1].eval('window.onlineSession.sendChat(\'<img src=x onerror="window.__pwned=1">\')');
+      t('[联机] 聊天显示为纯文本', await host.wait('document.querySelector("#chatLog .chat-line") && document.querySelector("#chatLog .chat-line").textContent.includes("<img")')
+        && !(await host.eval('!!window.__pwned || !!document.querySelector("#chatLog img")')));
 
-    // 把房主显示的房间号填进输入框再点「加入房间」
-    const clicked = await evalOn(joiner.sessionId, `(() => {
-      const inp = document.getElementById('joinRoomInput');
-      const btn = document.getElementById('joinRoomBtn');
-      if (!inp || !btn) return 'no-ui';
-      inp.value = ${JSON.stringify(room2)};
-      inp.dispatchEvent(new Event('input', { bubbles: true }));
-      btn.click();
-      return 'clicked';
-    })()`);
-    t('[E2E] 存在「加入房间」输入框与按钮', clicked === 'clicked', 'r=' + clicked);
-    t('[E2E] 输入房间号后成功加入', await waitFor(joiner.sessionId, `window.onlineSession.active === true && window.onlineSession.roomId === ${JSON.stringify(room2)}`));
-    t('[E2E] 房主看到该玩家进房', await waitFor(host2.sessionId, 'window.onlineSession.participants.length >= 2', 6000));
+      // 房主关页 → 玩家接任（真实时限 20s）
+      await host.close();
+      const rest = all.slice(1);
+      let newHost = null;
+      for (let i = 0; i < 300 && !newHost; i++) {
+        for (const g of rest) if (await g.eval('window.onlineSession.isHost')) newHost = g;
+        await sleep(100);
+      }
+      t('[联机] 房主离开后有人接任', !!newHost);
+      if (newHost) {
+        t('[联机] 原房主座位保留为离线', await newHost.wait('window.onlineSession.seatList().filter(s => !s.online).length === 1'));
+        const cp = await newHost.eval('window.gameEngine.gameState.currentPlayer');
+        const actor = byColor[cp];
+        if (actor && rest.includes(actor)) {
+          await actor.eval(`(() => { const ge = window.gameEngine, gs = ge.gameState;
+            for (let x = 0; x < 10; x++) for (let y = 0; y < 10; y++) { const p = gs.board[x][y];
+              if (p && p.player === gs.currentPlayer) { const m = ge.ruleValidator.getValidMoves(x, y).find(m => !gs.getPiece(m.x, m.y)); if (m) { ge.requestMove(x, y, m.x, m.y); return; } } } })()`);
+        }
+        t('[联机] 接任后走子仍同步', await newHost.wait('window.gameEngine.gameState.moveHistory.length === 3') && await converge(rest));
 
-    // ---- 页面报错 ----
-    const benign = /Failed to fetch|package\.json|favicon|ERR_FILE_NOT_FOUND|ServiceWorker|net::ERR_/i;
-    for (const p of Object.values(pages)) {
-      const real = p.errors.filter(e => !benign.test(e));
-      t('[E2E] ' + p.id + ' 无页面报错', real.length === 0, real.slice(0, 3).join(' | '));
+        // 认输需确认；整局结束后结算框两端都弹
+        const resigner = rest.find(g => g !== newHost);
+        await resigner.eval('document.querySelectorAll(".modal-overlay").forEach(m => m.classList.add("hidden"))');
+        await resigner.click('#surrenderBtn');
+        t('[联机] 认输先确认', await resigner.wait('!document.getElementById("confirmModal").classList.contains("hidden")')
+          && (await resigner.eval('window.gameEngine.gameState.gamePhase')) === 'playing');
+        await resigner.click('#confirmModalOk');
+        for (const g of rest) t('[联机] 终局结算框', await g.wait('!document.getElementById("resultModal").classList.contains("hidden")'));
+
+        // 第二局
+        await hideModals(newHost);
+        await newHost.eval('window.onlineSession.startMatch()');
+        for (const g of rest) await g.wait('window.gameEngine.gameState.gamePhase === "playing"');
+        t('[联机] 第二局历史清空且同步', (await converge(rest)) && (await resigner.eval('window.gameEngine.gameState.moveHistory.length')) === 0
+          && !(await resigner.eval('!document.getElementById("resultModal").classList.contains("hidden")')));
+      }
+      for (const p of rest) t('[联机] 无页面报错', p.errors.filter(e => !/ice-secrets/.test(e)).length === 0, p.errors.slice(0, 3).join(' | '));
     }
   } catch (e) {
-    t('[E2E] 运行异常', false, e && e.message);
+    t('运行异常', false, e && e.stack);
   } finally {
-    cleanup();
+    try { if (cdp) cdp.ws.close(); } catch (e) { /* ignore */ }
+    try { child.kill('SIGKILL'); } catch (e) { /* ignore */ }
+    server.close();
+    server.closeAllConnections();
+    await sleep(200);
+    try { fs.rmSync(profile, { recursive: true, force: true }); } catch (e) { /* 浏览器可能还在写 */ }
   }
 
-  console.log(`\n真浏览器多端 E2E: ${pass} 通过, ${fail} 失败`);
+  console.log(`\n真浏览器 E2E: ${pass} 通过, ${fail} 失败`);
   if (fail) { console.log('失败项:'); failures.forEach(f => console.log('  ✗ ' + f)); process.exit(1); }
   console.log('✅ 全部通过');
+  process.exit(0);
 })();

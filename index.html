@@ -2,7 +2,8 @@
 <html lang="zh-CN">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' wss:; object-src 'none'; base-uri 'none'">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -21,34 +22,28 @@
     
     <link rel="stylesheet" href="styles/style.css">
 
-    <!-- 尽早应用深色模式，避免刷新时闪白 -->
-    <script>
-        try {
-            if ((JSON.parse(localStorage.getItem('chess4p_settings') || '{}').theme) === 'dark') {
-                document.documentElement.setAttribute('data-theme', 'dark');
-            }
-        } catch (e) { /* ignore */ }
-    </script>
+    <!-- 尽早执行：深色模式，避免刷新时闪白 -->
+    <script src="js/boot.js"></script>
 </head>
-<body class="bg-gray-100 min-h-screen">
+<body class="min-h-screen">
     <!-- 游戏标题 -->
-    <header class="bg-amber-800 text-white py-3 shadow-lg">
+    <header>
         <div class="container mx-auto text-center">
-            <h1 class="text-2xl font-bold">四人象棋</h1>
-            <p class="text-amber-200 text-sm mt-1">四人对战 · 本地 / 联机 <span id="appVersion" class="opacity-70"></span></p>
+            <h1 class="font-bold">四人象棋</h1>
+            <p>四人对战 · 本地 / 联机 <span id="appVersion"></span></p>
         </div>
     </header>
 
     <!-- 主游戏区域 -->
-    <main class="container mx-auto px-4 py-4">
+    <main class="container mx-auto">
         <div class="flex flex-col lg:flex-row gap-8">
             <!-- 左侧控制面板 -->
             <div class="lg:w-1/4">
                 <div class="bg-white rounded-lg shadow-lg p-4">
                     <!-- 头部：轮到谁（胶囊）+ 状态 + 倒计时（一行，省高度） -->
                     <div class="ctrl-head">
-                        <span id="turnPill" class="turn-pill"><span id="currentPlayer">红方</span></span>
-                        <span id="gameStatus" class="ctrl-status">等待开始</span>
+                        <span id="turnPill" class="turn-pill" aria-live="polite" aria-atomic="true"><span id="currentPlayer">红方</span></span>
+                        <span id="gameStatus" class="ctrl-status" aria-live="polite" aria-atomic="true">等待开始</span>
                         <span id="turnTimerRow" class="turn-timer-wrap hidden"><span id="turnTimer" class="turn-timer"></span></span>
                     </div>
                     <div id="turnBarRow" class="turn-bar-row hidden" aria-hidden="true"><i id="turnBar"></i></div>
@@ -97,7 +92,7 @@
             <div id="boardCol" class="lg:w-2/4 flex justify-center">
                 <div class="relative">
                     <!-- 棋盘 (10x10格子 + 河界分隔线) -->
-                    <div id="chessBoard" class="bg-amber-100 p-4 rounded-lg shadow-xl border-4 border-amber-800" style="width: fit-content; height: fit-content;">
+                    <div id="chessBoard" style="width: fit-content; height: fit-content;">
                         <!-- 棋盘格子和河界将通过JavaScript动态生成 -->
                     </div>
 
@@ -124,15 +119,15 @@
     </main>
 
     <!-- 游戏消息提示 -->
-    <div id="messageToast" class="fixed bottom-4 right-4 bg-blue-500 text-white px-6 py-3 rounded-lg shadow-lg transition-transform duration-300" style="transform: translateY(200%);">
+    <div id="messageToast" role="status" class="bg-blue-500" style="transform: translateY(calc(100% + 6rem));">
         <p id="messageText">游戏消息</p>
     </div>
 
     <!-- 对局设置弹窗 -->
-    <div id="setupModal" class="modal-overlay hidden">
+    <div id="setupModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="setupTitle">
         <div class="modal-box">
             <div class="modal-head">
-                <h3 class="modal-title">对局设置</h3>
+                <h3 id="setupTitle" class="modal-title">对局设置</h3>
                 <button class="modal-x" data-close="setupModal" title="关闭">✕</button>
             </div>
 
@@ -194,10 +189,10 @@
     </div>
 
     <!-- 设置弹窗 -->
-    <div id="settingsModal" class="modal-overlay hidden">
+    <div id="settingsModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
         <div class="modal-box">
             <div class="modal-head">
-                <h3 class="modal-title">设置</h3>
+                <h3 id="settingsTitle" class="modal-title">设置</h3>
                 <button class="modal-x" data-close="settingsModal" title="关闭">✕</button>
             </div>
             <div class="setup-group">
@@ -220,13 +215,13 @@
     </div>
 
     <!-- 聊天弹窗（联机） -->
-    <div id="chatModal" class="modal-overlay hidden">
+    <div id="chatModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="chatTitle">
         <div class="modal-box">
             <div class="modal-head">
-                <h3 class="modal-title">房间聊天</h3>
+                <h3 id="chatTitle" class="modal-title">房间聊天</h3>
                 <button class="modal-x" data-close="chatModal" title="关闭">✕</button>
             </div>
-            <div id="chatLog" class="chat-log"></div>
+            <div id="chatLog" class="chat-log" role="log" aria-live="polite"></div>
             <div id="chatQuick" class="chip-row"></div>
             <div id="chatEmoji" class="chip-row"></div>
             <div class="chat-input-row">
@@ -237,7 +232,7 @@
     </div>
 
     <!-- 求和询问（非阻塞；后台标签页里 confirm 会被浏览器直接当“取消”，故用页面内按钮） -->
-    <div id="drawPrompt" class="draw-prompt hidden">
+    <div id="drawPrompt" class="draw-prompt hidden" role="dialog" aria-modal="true" aria-labelledby="drawPromptText">
         <div class="draw-prompt__box">
             <div id="drawPromptText" class="draw-prompt__text">对方提议和棋？</div>
             <div class="modal-actions">
@@ -248,9 +243,9 @@
     </div>
 
     <!-- 通用二次确认：替代原生 confirm（微信等 WebView 里原生 confirm 会出现“关闭网页”按钮，误触即退出） -->
-    <div id="confirmModal" class="modal-overlay hidden">
+    <div id="confirmModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="confirmTitle" aria-describedby="confirmModalText">
         <div class="modal-box">
-            <div class="modal-head"><h3 class="modal-title">请确认</h3></div>
+            <div class="modal-head"><h3 id="confirmTitle" class="modal-title">请确认</h3></div>
             <div id="confirmModalText" class="rules-body"></div>
             <div class="modal-actions">
                 <button id="confirmModalCancel" class="online-btn online-btn--leave">取消</button>
@@ -260,10 +255,10 @@
     </div>
 
     <!-- 游戏规则弹窗 -->
-    <div id="rulesModal" class="modal-overlay hidden">
+    <div id="rulesModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="rulesTitle">
         <div class="modal-box modal-box--wide">
             <div class="modal-head">
-                <h3 class="modal-title">游戏规则</h3>
+                <h3 id="rulesTitle" class="modal-title">游戏规则</h3>
                 <button class="modal-x" data-close="rulesModal" title="关闭">✕</button>
             </div>
             <div class="rules-body">
@@ -311,14 +306,15 @@
                 <h4>联机</h4>
                 <ul>
                     <li>创建房间后点「复制邀请链接」分享；朋友打开带 <code>?room=</code> 的链接即自动加入；也可<b>输入房间号</b>点「加入房间」。</li>
-                    <li>房主是裁判，其他端会复核每手合法性；房主掉线 20 秒后由在线玩家自动接任，刷新会自动续局。</li>
-                    <li>身份用本机保存的 token 识别（换设备/清缓存会变成新身份）。</li>
-                    <li>有人掉线时名册会显示「（离线）」；<b>30 秒</b>内未重连则<b>自动跳过其回合</b>（跳过不等于淘汰），中途重连会自动回到原座位。</li>
+                    <li>房主是裁判，其他端会复核每手合法性；房主掉线 20 秒后由仍在线的在座玩家自动接任（观战者不接任；除你之外没有其他在座玩家在线时也不接任，等房主回来），刷新会自动续局。</li>
+                    <li>身份用本机保存的 token 识别（换设备/清缓存会变成新身份）；同一浏览器的两个标签页算同一身份，联机自测请用无痕窗口或另一个浏览器。</li>
+                    <li>被房主踢出的玩家本房间内不能再加入。新旧版本页面互不相通，加入不了时请大家都刷新页面。</li>
+                    <li>有人掉线时名册会显示「（离线）」；<b>90 秒</b>内未重连则<b>自动跳过其回合</b>（跳过不等于淘汰），中途重连会自动回到原座位。</li>
                     <li><b>预备走子（仅四人联机时）</b>：还没轮到你时，可先点自己的棋子再点目标格（紫色虚线框标注）；轮到你时<b>自动执行</b>，若那时已不合法或会让你被将军则自动取消。<b>ESC</b> 或再点一次起点可手动取消。</li>
                 </ul>
                 <h4>回放</h4>
                 <ul>
-                    <li>可导出为单行编码文件（<code>.xq4</code>，含签名）；导入后可逐手查看；<b>文件若被改动过会校验失败、直接拒绝导入</b>。</li>
+                    <li>可导出为单行编码文件（<code>.xq4</code>，含签名），也可直接复制 / 粘贴回放文本；导入后可逐手查看；<b>内容若被改动过会校验失败、直接拒绝导入</b>。</li>
                 </ul>
                 <h4>操作</h4>
                 <ul>
@@ -331,24 +327,29 @@
     </div>
 
     <!-- 对局记录弹窗 -->
-    <div id="replayModal" class="modal-overlay hidden">
+    <div id="replayModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="replayTitle">
         <div class="modal-box">
             <div class="modal-head">
-                <h3 class="modal-title">对局记录</h3>
+                <h3 id="replayTitle" class="modal-title">对局记录</h3>
                 <button class="modal-x" data-close="replayModal" title="关闭">✕</button>
             </div>
             <div class="online-row">
                 <button id="exportReplayBtn" class="online-btn online-btn--create">导出回放</button>
                 <button id="importReplayBtn" class="online-btn online-btn--join">导入回放</button>
             </div>
-            <input id="importReplayInput" type="file" accept=".xq4,.txt" class="hidden">
-            <div class="online-status">导出为单行编码文件 <code>.xq4</code>（含签名，人不可读）；<b>文件被改动过将无法导入</b>。导入后在「移动历史」里列出走法，可点击跳转。</div>
+            <input id="importReplayInput" type="file" class="hidden">
+            <textarea id="replayText" class="online-input" rows="3" aria-label="回放文本" placeholder="回放文本：复制出去分享，或粘贴到这里导入" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
+            <div class="online-row">
+                <button id="replayCopyBtn" class="online-btn online-btn--create">复制回放文本</button>
+                <button id="replayPasteBtn" class="online-btn online-btn--join">从文本导入</button>
+            </div>
+            <div class="online-status">导出为单行编码文件 <code>.xq4</code>（含签名，人不可读）；<b>内容被改动过将无法导入</b>。导入后在「移动历史」里列出走法，可点击跳转。</div>
             <div id="replaySig" class="online-status"></div>
         </div>
     </div>
 
     <!-- 结算弹窗（取代原生 alert） -->
-    <div id="resultModal" class="modal-overlay hidden">
+    <div id="resultModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="resultTitle">
         <div class="modal-box">
             <div class="modal-head">
                 <h3 class="modal-title" id="resultTitle">对局结束</h3>
@@ -377,6 +378,7 @@
     <script src="js/utils/ice-secrets.js"></script>
     <script src="js/utils/Config.js"></script>
     <script src="js/utils/Utils.js"></script>
+    <script src="js/utils/sha256.js"></script>
     <script src="js/utils/Sound.js"></script>
     <script src="js/utils/GameStatePersistence.js"></script>
     <script src="js/board/CoordinateMapper.js"></script>
@@ -387,45 +389,14 @@
     <script src="js/board/BoardRenderer.js"></script>
     <script src="js/game/GameEngine.js"></script>
     <script src="js/ui/GameInterface.js"></script>
-    <script src="vendor/trystero.nostr.iife.js"></script>
+    <script src="js/net/protocol.js"></script>
+    <script src="js/net/OnlineView.js"></script>
     <script src="js/net/OnlineSession.js"></script>
     <script src="js/game/Replay.js"></script>
     <script src="js/ui/Settings.js"></script>
     <!-- 主程序 -->
     <script src="js/main.js"></script>
-    
-    <!-- PWA Service Worker 注册 -->
-    <script>
-        // APK 内页面由 WebView 从本地加载，Service Worker 没有意义，还可能把旧代码缓存住 → 跳过
-        if ('serviceWorker' in navigator && !window.__CHESS4P_NATIVE__) {
-            window.addEventListener('load', () => {
-                navigator.serviceWorker.register('service-worker.js')
-                    .then(() => {})
-                    .catch(() => {});
-            });
-        }
-        
-        // PWA：可安装时提供一个“安装到桌面”按钮，不自动弹窗打扰
-        let deferredPrompt = null;
-        const installBtn = document.getElementById('installAppBtn');
-        window.addEventListener('beforeinstallprompt', (e) => {
-            e.preventDefault();
-            deferredPrompt = e;
-            if (installBtn) installBtn.classList.remove('hidden');
-        });
-        if (installBtn) {
-            installBtn.addEventListener('click', () => {
-                if (!deferredPrompt) return;
-                deferredPrompt.prompt();
-                deferredPrompt.userChoice.finally(() => {
-                    deferredPrompt = null;
-                    installBtn.classList.add('hidden');
-                });
-            });
-        }
-        window.addEventListener('appinstalled', () => {
-            if (installBtn) installBtn.classList.add('hidden');
-        });
-    </script>
+    <!-- Service Worker 注册与“安装到桌面” -->
+    <script src="js/pwa.js"></script>
 </body>
 </html>

@@ -1,10 +1,11 @@
 // 工具函数库
 class Utils {
     /**
-     * 检查坐标是否在棋盘范围内
+     * 检查坐标是否在棋盘范围内（必须是整数：非整数坐标会让 getPathBetween 永不到达终点）
      */
     static isValidPosition(x, y) {
-        return x >= 0 && x < Config.BOARD_SIZE && y >= 0 && y < Config.BOARD_SIZE;
+        return Number.isInteger(x) && Number.isInteger(y)
+            && x >= 0 && x < Config.BOARD_SIZE && y >= 0 && y < Config.BOARD_SIZE;
     }
     
     /**
@@ -72,30 +73,6 @@ class Utils {
     }
     
     /**
-     * 深拷贝对象
-     */
-    static deepCopy(obj) {
-        if (obj === null || typeof obj !== 'object') return obj;
-        if (obj instanceof Date) return new Date(obj.getTime());
-        if (obj instanceof Array) return obj.map(item => this.deepCopy(item));
-        
-        const copy = {};
-        for (const key in obj) {
-            if (obj.hasOwnProperty(key)) {
-                copy[key] = this.deepCopy(obj[key]);
-            }
-        }
-        return copy;
-    }
-    
-    /**
-     * 生成唯一ID
-     */
-    static generateId() {
-        return Date.now().toString(36) + Math.random().toString(36).substr(2);
-    }
-    
-    /**
      * 显示消息提示
      */
     static showMessage(message, type = 'info', duration = 3000) {
@@ -141,14 +118,12 @@ class Utils {
             // 显示消息
             toast.style.transform = 'translateY(0)';
             
-            // 自动隐藏（移出屏幕足够远，避免底部露出绿条）
-            setTimeout(() => {
-                toast.style.transform = 'translateY(200%)';
+            // 自动隐藏（移出屏幕足够远，含底部安全区）。只保留一个定时器：上一条提示的定时器不能提前收起这一条
+            clearTimeout(Utils._toastTimer);
+            Utils._toastTimer = setTimeout(() => {
+                toast.style.transform = 'translateY(calc(100% + 6rem))';
             }, duration);
         }
-        
-        // 同时在控制台输出
-        const prefix = type === 'error' ? '❌' : type === 'warning' ? '⚠️' : type === 'success' ? '✅' : 'ℹ️';
     }
 
     /**
@@ -183,25 +158,24 @@ class Utils {
     /**
      * 页内二次确认（替代原生 confirm）。原生 confirm 在微信/部分 WebView 里会出现“关闭网页”按钮，
      * 误触会直接退出对局，故统一改用页面内弹窗。
-     * @returns {Promise<boolean>} 点“确定”为 true，点“取消”/关闭为 false；DOM 不可用时退回原生 confirm。
+     * @returns {Promise<boolean|null>} 点“确定”为 true，点“取消”按钮为 false，
+     *   未作选择就被关掉（ESC / 点遮罩 / 被新的确认顶掉）为 null；DOM 不可用时退回原生 confirm。
      */
     static confirmModal(message, okText = '确定', cancelText = '取消') {
         return new Promise(resolve => {
             const el = (typeof document !== 'undefined') ? document.getElementById('confirmModal') : null;
             if (!el) { resolve(typeof confirm === 'function' ? !!confirm(message) : true); return; }
-            // 若上一个确认还没答复（如快速连点两次），先按“取消”了结上一个，避免两个 Promise 同时 resolve 而双发
-            if (Utils._confirmFinish) { try { Utils._confirmFinish(false); } catch (e) { /* ignore */ } }
+            // 上一个确认还没答复（如快速连点两次）：按“未作选择”了结，避免两个 Promise 同时得到肯定答复而双发
+            Utils.dismissConfirm();
             const txt = document.getElementById('confirmModalText');
             const ok = document.getElementById('confirmModalOk');
             const no = document.getElementById('confirmModalCancel');
             if (txt) txt.textContent = message;
             if (ok) ok.textContent = okText;
             if (no) no.textContent = cancelText;
-            let done = false;
             const finish = val => {
-                if (done) return;
-                done = true;
-                if (Utils._confirmFinish === finish) Utils._confirmFinish = null;
+                if (Utils._confirmFinish !== finish) return;
+                Utils._confirmFinish = null;
                 if (ok) ok.removeEventListener('click', onOk);
                 if (no) no.removeEventListener('click', onNo);
                 el.removeEventListener('click', onOverlay);
@@ -210,7 +184,7 @@ class Utils {
             };
             const onOk = () => finish(true);
             const onNo = () => finish(false);
-            const onOverlay = e => { if (e.target === el) finish(false); };
+            const onOverlay = e => { if (e.target === el) finish(null); };
             if (ok) ok.addEventListener('click', onOk);
             if (no) no.addEventListener('click', onNo);
             el.addEventListener('click', onOverlay);
@@ -219,28 +193,16 @@ class Utils {
         });
     }
 
+    /** 关闭正在显示的二次确认（它的 Promise 得到 null） */
+    static dismissConfirm() {
+        if (Utils._confirmFinish) Utils._confirmFinish(null);
+    }
+
     /**
-     * HTML转义工具
+     * HTML转义工具（结果可安全用于元素内容与带引号的属性值）
      */
     static escapeHtml(text) {
-        const div = document.createElement('div');
-        div.textContent = text;
-        return div.innerHTML;
-    }
-    
-    /**
-     * 防抖函数
-     */
-    static debounce(func, wait) {
-        let timeout;
-        return function executedFunction(...args) {
-            const later = () => {
-                clearTimeout(timeout);
-                func(...args);
-            };
-            clearTimeout(timeout);
-            timeout = setTimeout(later, wait);
-        };
+        return String(text ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
     }
 }
 

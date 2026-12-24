@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      # PR 拿不到 Secret：这里生成的是空 TURN 列表，只为校验站点产物引用完整
+      - run: npm run inject:ice
+      - run: npm run stage:site
+      - name: 真浏览器 E2E
+        run: |
+          export CHROME="$(command -v google-chrome)"
+          npm run e2e
+          npm run e2e:p2p
