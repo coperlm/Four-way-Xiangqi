@@ -371,6 +371,11 @@ html[data-theme="dark"] .chess-cell:is(.premove-from, .premove-to){ outline-colo
 .row:not(:has(> :not(.hidden))){ display:none; }
 .join-row{ display:flex; gap:8px; margin-top:.7rem; }
 .form-group{ margin-top:1rem; }
+.bots-head{ display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:.4rem; }
+.bots-head .field-label{ margin:0; }
+.bots-grid{ display:grid; grid-template-columns:1fr 1fr; gap:8px 12px; }   /* 与棋盘四角的位置一致 */
+.bots-grid label{ display:flex; align-items:center; gap:6px; min-width:0; }
+.bots-grid .input{ padding-inline:.6rem 1.8rem; background-position:right .5rem center; }
 .field-label{ display:block; margin:.8rem 0 .3rem; font-size:.8125rem; font-weight:600; color:var(--muted); }
 .input{ width:100%; min-width:0; min-height:44px; padding:.5rem .8rem; border-radius:var(--r-s); background:var(--surface-2); box-shadow:inset 0 0 0 1px var(--line); font-size:1rem; }
 .input:disabled{ opacity:.6; }

@@ -15,6 +15,7 @@ class OnlineView {
         this.el = {
             name: $('playerNameInput'), mode: $('modeSelect'), victory: $('victorySelect'), ff: $('friendlyFireCheck'),
             create: $('createRoomBtn'), copy: $('copyInviteBtn'), join: $('joinRoomBtn'), joinInput: $('joinRoomInput'),
+            botRow: $('botRow'), botLevel: $('botLevelSelect'), fillBots: $('fillBotsBtn'),
             status: $('onlineStatus'), roster: $('onlineRoster'), start: $('startOnlineBtn'), leave: $('leaveRoomBtn'),
             retry: $('onlineRetryBtn'), chatOpen: $('chatOpenBtn'), chatBadge: $('chatBadge'), chatLog: $('chatLog'), chatInput: $('chatInput'),
             chatSend: $('chatSendBtn'), chatQuick: $('chatQuick'), chatEmoji: $('chatEmoji')
@@ -30,6 +31,8 @@ class OnlineView {
         on(this.el.join, 'click', () => s.join(this.el.joinInput ? this.el.joinInput.value : ''));
         on(this.el.joinInput, 'keydown', e => { if (e.key === 'Enter') { e.preventDefault(); s.join(this.el.joinInput.value); } });
         on(this.el.start, 'click', () => s.startMatch());
+        on(this.el.fillBots, 'click', () => s.fillBots());
+        on(this.el.botLevel, 'change', () => s.setBotLevel(this.el.botLevel.value));
         on(this.el.leave, 'click', () => s.leave());
         on(this.el.retry, 'click', () => s.retryConnect());
         for (const type of ['pointerdown', 'keydown', 'wheel']) document.addEventListener(type, () => s.touch(), { passive: true });
@@ -83,6 +86,9 @@ class OnlineView {
         show(el.create, !s.inRoom);
         show(el.leave, s.inRoom);
         show(el.start, s.active && s.isHost);
+        show(el.botRow, s.canEditBots());
+        if (el.botLevel) el.botLevel.value = s.fillLevel();
+        if (el.fillBots) el.fillBots.disabled = s.active && s.isHost && s._lineup().length >= 4;
         show(el.retry, s.inRoom && !s.isHost);
         if (el.retry) {
             el.retry.textContent = s.suspended ? '重新连接' : '重试连接';
@@ -111,16 +117,21 @@ class OnlineView {
             b.addEventListener('click', fn);
             return b;
         };
+        const planned = s.active ? s.plannedColors() : [];
         box.replaceChildren(...(s.active ? s.seatList() : []).map((seat, i) => {
+            const seatColors = seat.colors.length ? seat.colors : planned[i] || [];
             const row = make('div', 'roster__row' + (seat.online ? '' : ' roster__row--away'));
             const dots = make('span', 'roster__dots');
-            dots.append(...(seat.colors.length ? seat.colors.map(c => make('i', `p${c}`)) : [make('i', 'none')]));
-            const colors = seat.colors.map(c => Config.PLAYER_COLORS[c].name).join('、');
-            const role = [colors || (s.started ? '观战' : ''), seat.key === s.hostKey && '房主', seat.key === s.key && '你', !seat.online && '离线'];
+            dots.append(...(seatColors.length ? seatColors.map(c => make('i', `p${c}`)) : [make('i', 'none')]));
+            const colors = seatColors.map(c => Config.PLAYER_COLORS[c].name).join('、');
+            const role = [seat.bot && Bot.label(Bot.level(seat.bot)), colors || (s.started && !seat.bot ? '观战' : ''),
+                seat.key === s.hostKey && '房主', seat.key === s.key && '你', !seat.online && '离线'];
             row.append(dots, make('span', 'roster__name', seat.name || `玩家${i + 1}`), make('span', 'roster__role', role.filter(Boolean).join(' · ')));
             if (manage && seat.key !== s.key) {
                 if (!s.inProgress()) row.append(button('换座', 'btn', () => s.swapWithHost(seat.key)));
-                row.append(button('踢出', 'btn btn--danger', () => {
+                if (seat.bot) {
+                    if (s.canEditBots()) row.append(button('移除', 'btn btn--danger', () => s.removeBot(seat.key)));
+                } else row.append(button('踢出', 'btn btn--danger', () => {
                     Utils.confirmModal(`确定把「${seat.name || '该玩家'}」踢出房间吗？`).then(ok => { if (ok) s.kickParticipant(seat.key); });
                 }));
             }

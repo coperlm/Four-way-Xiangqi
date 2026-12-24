@@ -16,9 +16,10 @@ class BoardRenderer {
         this.bindEvents();
     }
 
-    /** 联机时只能操作自己的颜色 */
+    /** 联机时只能操作自己的颜色；本地对局里不能替电脑走 */
     isMyTurn() {
-        return !this.engine.online || this.engine.session.myColors.includes(this.gameState.currentPlayer);
+        const color = this.gameState.currentPlayer;
+        return this.engine.online ? this.engine.session.myColors.includes(color) : !this.engine.botLevel(color);
     }
 
     /** 启用/禁用棋盘交互 */

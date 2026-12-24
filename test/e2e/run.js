@@ -502,6 +502,61 @@ class CDP {
       for (const p of rest) t('[联机] 无页面报错', p.errors.length === 0, p.errors.slice(0, 3).join(' | '));
     }
 
+    // ================= 电脑：本地人机，以及房主补位 =================
+    {
+      const moves = 'window.gameEngine.gameState.moveHistory.length';
+      const myTurn = 'window.gameEngine.boardRenderer.isMyTurn()';
+      const p = await newPage();
+      await p.click('#modeLocalBtn');
+      await p.click('#botPresetBtn');
+      await p.click('#startLocalBtn');
+      t('[人机] 玩家卡标出电脑和棋力', (await p.eval('document.getElementById("seat2").textContent')).includes('电脑中级')
+        && !(await p.eval('document.getElementById("seat0").textContent')).includes('电脑'));
+      await p.move(0, 6, 0, 5);
+      t('[人机] 三家电脑自动走完，轮回真人', await p.wait(`${moves} === 4 && ${myTurn}`), await p.eval(moves));
+      await p.click('#undoBtn');
+      await p.click('#confirmModalOk');
+      await sleep(1000);
+      t('[人机] 悔棋退到自己的上一步', (await p.eval(moves)) === 0 && await p.eval(myTurn));
+      await p.move(0, 6, 0, 5);
+      await p.reload();
+      await p.wait('!document.getElementById("confirmModal").classList.contains("hidden")');
+      await p.click('#confirmModalOk');
+      t('[人机] 刷新续局后电脑接着走', await p.wait(`${moves} === 4 && ${myTurn}`), await p.eval(moves));
+      await p.click('#setupOpenBtn');
+      t('[人机] 续局后设置里仍是原来的安排', (await p.eval('JSON.stringify(window.gameInterface.readBots())')) === '{"1":"normal","2":"normal","3":"normal"}');
+      const botsShown = () => p.eval('document.getElementById("localBots").getClientRects().length > 0');
+      const setMode = v => p.eval(`(() => { const s = document.getElementById("modeSelect"); s.value = ${J(v)}; s.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+      await setMode('ffa');
+      const inFfa = await botsShown();
+      await setMode('team');
+      t('[人机] 混战时收起电脑选项', !inFfa && await botsShown());
+      t('[人机] 无页面报错', p.errors.length === 0, p.errors.slice(0, 3).join(' | '));
+      await p.close();
+
+      const host = await newPage();
+      await host.click('#modeOnlineBtn');
+      await host.click('#createRoomBtn');
+      await host.wait('window.onlineSession.active && window.onlineSession.roomId');
+      const room = await host.eval('window.onlineSession.roomId');
+      t('[补位] 一个人时不能开始', await host.eval('document.getElementById("startOnlineBtn").disabled'));
+      await host.click('#fillBotsBtn');
+      t('[补位] 补满后名册列出三个电脑', (await host.eval('[...document.querySelectorAll("#lobbyRoster .roster__name")].map(n => n.textContent).join()')).endsWith('电脑1,电脑2,电脑3')
+        && await host.eval('document.getElementById("fillBotsBtn").disabled'));
+      await host.click('#startOnlineBtn');
+      await host.wait('window.gameEngine.gameState.gamePhase === "playing"');
+      await host.move(0, 6, 0, 5);
+      t('[补位] 电脑自动走完，轮回房主', await host.wait(`${moves} === 4 && ${myTurn}`), await host.eval(moves));
+      const guest = await newPage(null, `${BASE}?room=${room}`);
+      t('[补位] 中途进来的人接替电脑', await guest.wait('window.onlineSession.myColors.length === 1 && window.gameEngine.gameState.gamePhase === "playing"')
+        && (await host.eval('window.onlineSession.seatList().filter(s => s.bot).length')) === 2 && await converge([host, guest]));
+      const color = await guest.eval('window.onlineSession.myColors[0]');
+      await host.eval(`(() => { const ge = window.gameEngine, gs = ge.gameState; const q = gs.board.flat().filter(q => q && q.player === 0)
+        .find(q => ge.ruleValidator.getValidMoves(q.x, q.y).some(m => !gs.getPiece(m.x, m.y))); const m = ge.ruleValidator.getValidMoves(q.x, q.y).find(m => !gs.getPiece(m.x, m.y)); ge.requestMove(q.x, q.y, m.x, m.y); })()`);
+      t('[补位] 走到接替者时等他，不再由电脑走', await guest.wait(myTurn) && (await sleep(1200), await guest.eval('window.gameEngine.gameState.currentPlayer')) === color && await converge([host, guest]));
+      for (const q of [host, guest]) { t('[补位] 无页面报错', q.errors.length === 0, q.errors.slice(0, 3).join(' | ')); await q.close(); }
+    }
+
     // ================= 缓存与更新（只有构建产物才启用 Service Worker 缓存） =================
     if (site) {
       const p = await newPage(null, BASE, { serviceWorker: true });

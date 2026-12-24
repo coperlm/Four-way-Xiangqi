@@ -36,13 +36,15 @@ const Protocol = (() => {
         if (!obj(a)) return false;
         switch (a.type) {
             case 'move': return coord(a.from) && coord(a.to);
-            case 'undo': case 'skip': case 'draw': return true;
+            case 'undo': return a.plies === undefined || uint(a.plies);   // 一次退几手（2.5 及以前没有这一项）
+            case 'skip': case 'draw': return true;
             case 'resign': return colors(a.colors) && (a.reason === 'resign' || a.reason === 'kicked');
             default: return false;
         }
     };
     const seat = s => obj(s) && hex(s.key, 24) && str(s.name, 64) && colors(s.colors)
-        && typeof s.online === 'boolean' && (s.peerId === null || str(s.peerId, 64));
+        && typeof s.online === 'boolean' && (s.peerId === null || str(s.peerId, 64))
+        && (s.bot === undefined || str(s.bot, 16));   // 电脑的棋力；真人没有这一项
     const MAX_BANNED = 64;
 
     const valid = {
@@ -60,7 +62,7 @@ const Protocol = (() => {
         kick: d => obj(d),
         yield: d => obj(d) && str(d.to, 64) && hex(d.key, 24),
         auth: d => obj(d) && hex(d.pub, 64) && hex(d.sig, 128),
-        hello: d => obj(d) && str(d.name, 64),
+        hello: d => obj(d) && str(d.name, 64) && (d.bots === undefined || d.bots === true),   // bots：这个页面支持电脑（2.6 起）
         intent: d => {
             if (!obj(d)) return false;
             switch (d.kind) {
