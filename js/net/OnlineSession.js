@@ -13,7 +13,6 @@ const HOST_WAIT_MS = 12000;             // 加入后这么久没收到房主名�
 const RECORD_TTL_MS = 2 * 60 * 60 * 1000;          // 房间记录可续的时长
 const FINISHED_RECORD_TTL_MS = 10 * 60 * 1000;     // 终局后只为“刚刷新/误关页面”保留房间
 const TAKEOVER_CONFIRM_MS = 8000;       // 接任后这么久没有任何人认账：说明只是自己和房主断开了
-const UNDO_REFUSED = '悔棋失败：不能悔过出局';
 const CLOCK_TIMEOUT_MS = 3000;          // 取服务器时间最多等这么久
 const TRYSTERO_SRC = 'vendor/trystero.nostr.iife.js';
 
@@ -267,6 +266,7 @@ class OnlineSession {
      * 每次进房前按网站服务器的时间校正（HEAD 请求不经过 Service Worker）。
      */
     async _syncClock() {
+        this._clockOffset = null;   // 设备时间可能刚被改过，旧的偏移不能沿用
         try {
             const sent = Date.now();
             const res = await fetch('./package.json', {
@@ -1102,7 +1102,12 @@ class OnlineSession {
         if (!this._canPlay('悔棋')) return;
         if (!this.isHost) { this.actIntent.send({ kind: 'undo' }, { target: this.hostId }); return; }
         if (this._hostAct({ type: 'undo' })) this._notice(`${this.name} 悔棋`);
-        else this.view.notify(UNDO_REFUSED);
+        else this.view.notify(this._undoRefusal());
+    }
+
+    /** 悔棋没成的原因（两人同时悔棋时，后到的那次可能已经没有棋可悔） */
+    _undoRefusal() {
+        return this.gameEngine.gameState.moveHistory.length ? '悔棋失败：不能悔过出局' : '没有可悔棋的步数';
     }
 
     /** 认输自己控制的全部颜色（2 人组队时一人控两色） */
@@ -1131,7 +1136,7 @@ class OnlineSession {
             }
             case 'undo':
                 if (this._hostAct({ type: 'undo' })) this._notice(`${p.name || '玩家'} 悔棋`);
-                else this._notice(UNDO_REFUSED, peerId);
+                else this._notice(this._undoRefusal(), peerId);
                 break;
             case 'resign':
                 this._hostAct({ type: 'resign', colors: p.colors.slice(), reason: 'resign' });

@@ -535,7 +535,8 @@ run('联机协议测试', async () => {
   // ===== 越权：客户端自己会拦，房主也必须拦（对方可能改过代码） =====
   {
     const { code, host, guests, all } = await table(4, { settings: { mode: 'ffa' } });
-    const intent = async (from, data) => { from.session.actIntent.send(data, { target: host.session.selfId }); await settle(); };
+    const intentTo = async (to, from, data) => { from.session.actIntent.send(data, { target: to.session.selfId }); await settle(); };
+    const intent = (from, data) => intentTo(host, from, data);
     let before = sig(host);
     await intent(guests[0], { kind: 'move', from: [0, 6], to: [0, 5] });
     t('轮到别人时替他走子被拒', sig(host) === before);
@@ -574,9 +575,40 @@ run('联机协议测试', async () => {
       document.getElementById = lookup;
       return Object.values(buttons).filter(b => !b.disabled).length;
     };
+    // 两人同时悔最后一手：后到的那次说明没有棋可悔，而不是“不能悔过出局”
+    {
+      const pair = await table(2);
+      await play(pair.all);
+      const guest = pair.guests[0];
+      guest.statuses.length = 0;
+      await intentTo(pair.host, guest, { kind: 'undo' });
+      await intentTo(pair.host, guest, { kind: 'undo' });
+      t('没有棋可悔时说明原因', pair.host.gs.moveHistory.length === 0 && guest.statuses.some(s => /没有可悔棋的步数/.test(s)), guest.statuses.join());
+      await leaveAll(pair.all);
+    }
     t('只有在场玩家能点悔棋/认输/求和', enabled(host) === 3 && enabled(out) === 0 && enabled(watcher) === 0,
       [host, out, watcher].map(enabled).join());
     await leaveAll([...all, watcher]);
+  }
+
+  // ===== 时钟校正：每次进房都重新取，取不到就不沿用旧的偏移 =====
+  {
+    const c = client('clock');
+    const realFetch = global.fetch;
+    const offsets = [];
+    net.setClockOffset = ms => offsets.push(ms);
+    global.fetch = async () => ({ headers: { get: () => new Date(Date.now() + 600000).toUTCString() } });
+    c.session.create();
+    await settle();
+    const hinted = c.session._clockHint();
+    global.fetch = async () => { throw new TypeError('offline'); };
+    c.session.create();
+    await settle();
+    global.fetch = realFetch;
+    delete net.setClockOffset;
+    t('按服务器时间校正', Math.abs(offsets[0] - 600000) <= 1500 && hinted === '', offsets.join());
+    t('取不到时间时退回本机时间并提示', offsets.length === 2 && offsets[1] === 0 && /设备时间/.test(c.session._clockHint()), offsets.join());
+    await leaveAll([c]);
   }
 
   // ===== 预备走子：只选了棋子就轮到自己 → 转成普通选中；会送将 → 取消 =====
