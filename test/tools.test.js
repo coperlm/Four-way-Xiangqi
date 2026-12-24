@@ -80,6 +80,15 @@ test('inject-ice：支持 Metered.txt 里的 JS 字面量 snippet', t => {
   assert.deepStrictEqual(s.injected(), SERVERS);
 });
 
+test('inject-ice：JS 专有转义按 JavaScript 语义解码', t => {
+  const s = injectSetup(t);
+  fs.writeFileSync(path.join(s.dir, 'Metered.txt'),
+    String.raw`iceServers: [{ urls: 'turn:relay.example:443', username: "u\x41", credential: 'p\x40ss\'\u0021' }]`);
+  const res = run(s.dir, 'tools/inject-ice.js');
+  assert.strictEqual(res.status, 0, res.stderr);
+  assert.deepStrictEqual(s.injected(), [{ urls: 'turn:relay.example:443', username: 'uA', credential: "p@ss'!" }]);
+});
+
 test('inject-ice：非空但不合法的来源 → 退出码 1，不产出坏 JS', t => {
   const turn = '{urls:"turn:a.example:80",username:"u",credential:"topsecret"}';
   const invalid = {

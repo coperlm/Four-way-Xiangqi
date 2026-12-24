@@ -286,6 +286,35 @@ run('联机协议测试', async () => {
     await leaveAll(all);
   }
 
+  // ===== 迟到的旧快照不能回滚已接受的走子 =====
+  {
+    const { host, guests: [blue], all } = await table(2);
+    const old = host.session._snapshot();
+    for (let i = 0; i < 2; i++) { mover(all).engine.requestMove(...quietMove(mover(all))); await settle(); }
+    host.session.actState.send(old);
+    await settle();
+    t('旧快照被忽略', blue.gs.moveHistory.length === 2 && sig(blue) === sig(host), blue.gs.moveHistory.length);
+    await leaveAll(all);
+  }
+
+  // ===== 认输确认框开着时换了一局：旧的回答作废 =====
+  {
+    const { host, guests: [blue], all } = await table(2);
+    const original = Utils.confirmModal;
+    let reply;
+    Utils.confirmModal = () => new Promise(r => { reply = r; });
+    blue.engine.surrender();
+    host.session.requestResign();
+    await settle();
+    host.session.startMatch();
+    await settle();
+    reply(true);
+    await settle();
+    Utils.confirmModal = original;
+    t('上一局的认输不作用到新局', host.gs.gamePhase === 'playing' && host.gs.eliminationOrder.length === 0, host.gs.gamePhase);
+    await leaveAll(all);
+  }
+
   // ===== 恢复过一次之后新建房间，不受旧状态影响 =====
   {
     const c = client('again');

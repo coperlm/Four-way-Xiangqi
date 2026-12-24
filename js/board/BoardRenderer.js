@@ -635,9 +635,9 @@ class BoardRenderer {
         // 本变体不强制应对将军：走完本方会被将军时页内二次确认
         const mover = this.gameState.getPiece(fx, fy);
         if (this.ruleValidator.wouldBeInCheckAfterMove(fx, fy, x, y, mover.player)) {
-            const turn = this.gameState.turn;
+            const turn = this.gameState.turn, match = this.engine.matchKey;
             Utils.confirmModal('走这步后你的将/帅会被将军（可能被吃），确定继续吗？').then(ok => {
-                if (ok && this.gameState.turn === turn) this._proceedMove(fx, fy, x, y);
+                if (ok && this.gameState.turn === turn && this.engine.matchKey === match) this._proceedMove(fx, fy, x, y);
             });
             return;
         }

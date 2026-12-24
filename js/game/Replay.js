@@ -217,6 +217,8 @@ class Replay {
         const color = c => Number.isInteger(c) && c >= 0 && c <= 3;
         const ok = data.moves.every(m => Utils.isValidPosition(m.from[0], m.from[1]) && Utils.isValidPosition(m.to[0], m.to[1]))
             && data.eliminations.every(e => color(e.player) && Number.isInteger(e.atMove) && e.atMove >= 0)
+            // 每色最多淘汰一次（回放每一手都要扫一遍这张表）
+            && new Set(data.eliminations.map(e => e.player)).size === data.eliminations.length
             && Array.isArray(data.outOfPlay) && data.outOfPlay.every(color);
         if (!ok) throw new Error('回放数据含非法内容');
     }

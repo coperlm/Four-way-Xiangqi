@@ -167,6 +167,13 @@ const SAMPLE = [
     t('复制的回放文本写入文本框且可导回', parsed.moves.length === 1 && replay.verify(parsed) === true);
   }
 
+  // 同一颜色的淘汰记录重复：拒收（否则回放每一手都扫全表）
+  {
+    let rejected = false;
+    try { rp.parse(SAMPLE + '\n淘汰 绿方 1\n淘汰 绿方 2'); } catch (e) { rejected = true; }
+    t('重复淘汰记录被拒收', rejected);
+  }
+
   console.log(`\n回放测试: ${pass} 通过, ${fail} 失败`);
   if (fail) { console.log('\n失败项:'); failures.forEach(f => console.log('  ✗ ' + f)); process.exit(1); }
   console.log('✅ 全部通过');

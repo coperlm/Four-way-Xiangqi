@@ -29,6 +29,14 @@ const HEADER = `// 由 tools/inject-ice.js 生成 —— 请勿手改、请勿�
 // 依次为：行注释、块注释、双引号串、单引号串、标识符、数字、其它单个字符
 const TOKEN = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\[\s\S]|[^"\\\n])*"|'(?:\\[\s\S]|[^'\\\n])*'|[A-Za-z_$][\w$]*|-?\d+(?:\.\d+)?|\S/g;
 
+const ESCAPES = { b: '\b', f: '\f', n: '\n', r: '\r', t: '\t', v: '\v', 0: '\0', '\n': '', '\r': '', '\r\n': '' };
+
+/** JS 字符串字面量的值（只解转义，不执行代码） */
+function decodeString(literal) {
+  return literal.slice(1, -1).replace(/\\(?:x([0-9a-fA-F]{2})|u([0-9a-fA-F]{4})|(\r\n|[\s\S]))/g,
+    (m, x, u, c) => (c === undefined ? String.fromCharCode(parseInt(x || u, 16)) : ESCAPES[c] ?? c));
+}
+
 /** 取出文本里第一个数组字面量并解析；不合法返回 null */
 function parseArrayLiteral(text) {
   const tokens = (text.match(TOKEN) || []).filter(t => !t.startsWith('//') && !t.startsWith('/*'));
@@ -40,8 +48,8 @@ function parseArrayLiteral(text) {
   let i = start;
   for (; i < tokens.length; i++) {
     let t = tokens[i];
-    if (t.length > 1 && t[0] === "'") {
-      t = '"' + t.slice(1, -1).replace(/\\([\s\S])|"/g, (m, c) => (m === '"' ? '\\"' : c === "'" ? "'" : m)) + '"';
+    if (t.length > 1 && (t[0] === "'" || t[0] === '"')) {
+      t = JSON.stringify(decodeString(t));
     } else if (/^[A-Za-z_$]/.test(t) && tokens[i + 1] === ':') {
       t = `"${t}"`;
     } else if ((t === ']' || t === '}') && json[json.length - 1] === ',') {

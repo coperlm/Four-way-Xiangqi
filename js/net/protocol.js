@@ -50,7 +50,8 @@ const Protocol = (() => {
     const valid = {
         roster: d => obj(d) && uint(d.term) && hex(d.hostKey, 24) && claim(d.claim) && typeof d.started === 'boolean'
             && obj(d.settings) && Array.isArray(d.seats) && d.seats.length <= MAX_PARTICIPANTS && d.seats.every(seat)
-            && typeof d.isolated === 'boolean' && Array.isArray(d.banned) && d.banned.length <= MAX_BANNED
+            && typeof d.isolated === 'boolean' && typeof d.tentative === 'boolean'
+            && Array.isArray(d.banned) && d.banned.length <= MAX_BANNED
             && d.banned.every(k => hex(k, 24)),
         state: d => obj(d) && uint(d.term) && uint(d.seq) && str(d.gameId, 32) && obj(d.game)
             && (d.startedAt === null || uint(d.startedAt)) && uint(d.elapsed),

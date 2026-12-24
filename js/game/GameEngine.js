@@ -28,6 +28,9 @@ class GameEngine {
     /** 当前是否允许悔棋/认输/求和等实时对局操作 */
     canAct() { return !this.replaying && this.gameState.gamePhase === 'playing'; }
 
+    /** 标识当前这一局：确认框关闭时若已换局，原来的回答作废 */
+    get matchKey() { return this.online ? this.session.gameId : this.gameStartTime; }
+
     bindEvents() {
         const bind = (id, fn) => { const el = document.getElementById(id); if (el) el.addEventListener('click', fn); };
         bind('undoBtn', () => this.undoMove());
@@ -203,8 +206,9 @@ class GameEngine {
     undoMove() {
         if (!this.canAct()) { Utils.showMessage('当前无法悔棋', 'warning'); return; }
         if (!this.gameState.moveHistory.length) { Utils.showMessage('没有可悔棋的步数', 'warning'); return; }
+        const match = this.matchKey;
         Utils.confirmModal('确定要悔棋吗？').then(ok => {
-            if (!ok || !this.canAct()) return;
+            if (!ok || !this.canAct() || this.matchKey !== match) return;
             if (this.online) this.session.requestUndo();
             else if (this.perform({ type: 'undo' })) Utils.showMessage('已悔棋', 'success');
             else Utils.showMessage('悔棋失败：不能悔过出局', 'error');
@@ -214,8 +218,9 @@ class GameEngine {
     draw() {
         if (!this.canAct()) return;
         const online = this.online;
+        const match = this.matchKey;
         Utils.confirmModal(online ? '确定要提议和棋吗？（需其他玩家同意）' : '确定要和棋吗？和棋后本局立即结束。').then(ok => {
-            if (!ok || !this.canAct()) return;
+            if (!ok || !this.canAct() || this.matchKey !== match) return;
             if (online) { this.session.requestDraw(); return; }
             Utils.showMessage('和棋', 'info');
             this.perform({ type: 'draw' });
@@ -227,8 +232,9 @@ class GameEngine {
         const online = this.online;
         const player = this.gameState.currentPlayer;
         const name = Config.PLAYER_COLORS[player].name;
+        const match = this.matchKey;
         Utils.confirmModal(online ? '确定要认输吗？' : `${name}确定要认输吗？`).then(ok => {
-            if (!ok || !this.canAct()) return;
+            if (!ok || !this.canAct() || this.matchKey !== match) return;
             if (online) this.session.requestResign();
             else if (this.gameState.currentPlayer === player) this.perform({ type: 'resign', colors: [player] });
         });

@@ -342,6 +342,8 @@ class GameState {
             to: { x: last.to.x, y: last.to.y },
             atMove: this.moveHistory.length
         });
+        // 只用于着法列表展示；不设上限的话，反复悔棋会把存档撑到读不回来
+        if (this.undoLog.length > 500) this.undoLog.shift();
         return true;
     }
 

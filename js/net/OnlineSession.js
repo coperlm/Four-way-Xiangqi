@@ -64,6 +64,7 @@ class OnlineSession {
         this._isolated = false;       // 房主：刷新过或与全体玩家失联过，可能已被别人接任
         this._reconnectedAt = null;   // 房主：失联后第一位在座玩家回来的时刻
         this._followed = false;       // 本任期是否有玩家认账
+        this._tentative = false;      // 刚接任、还没有任何在座玩家认账
         this._greeted = null;
         this._lastSeq = 0;
         this._resyncPending = false;
@@ -108,7 +109,7 @@ class OnlineSession {
     }
 
     _saveRecord() {
-        if (!this.active) return;
+        if (!this.active || this._tentative) return;   // 未被认账的接任不落盘：刷新后仍以玩家身份回来
         if (!this.isHost && !this.roster) {
             // 还没见到房主：别用空白状态覆盖同一房间的玩家记录（会把“已终局”抹掉）
             const old = this._loadRecord();
@@ -298,6 +299,7 @@ class OnlineSession {
         // 返场房主：公开上次登记的凭证，让仍在房间里的玩家认回自己
         this.term = record.term || 1;
         this.seq = record.seq || 0;
+        this._tentative = false;
         this._takeoverSecret = record.takeover || null;
         this._previousHostId = record.previousHostId || null;
         this._publishClaim([...(record.unacked || []), record.secret]);
@@ -585,7 +587,7 @@ class OnlineSession {
         if (!this.isHost || !this.room) return;
         this.actRoster.send({
             term: this.term, hostKey: this.key, claim: this.claim, started: this.started,
-            settings: this.settings, seats: this._seats(), isolated: this._isStale(),
+            settings: this.settings, seats: this._seats(), isolated: this._isStale(), tentative: this._tentative,
             banned: [...this.banned].slice(-Net.Protocol.MAX_BANNED)
         }, target ? { target } : undefined);
     }
@@ -619,9 +621,9 @@ class OnlineSession {
         if (this.isHost) {
             // 我接任过，而原房主的页面一直活着、局面没断过：只是我这边曾连不上它
             const returned = peerId === this._previousHostId && !d.isolated;
-            // 我刚从刷新/失联中回来，期间别人凭在座凭证接任了
-            const superseded = this._isStale() && d.term > this.term && !!d.claim && d.claim.key !== this.key
-                && this._claimMatches(d.claim, this.participants);
+            // 我刚从刷新/失联中回来，期间别人凭在座凭证接任了（没人认账的接任不算：它手里的局面可能是旧的）
+            const superseded = this._isStale() && !d.tentative && d.term > this.term && !!d.claim
+                && d.claim.key !== this.key && this._claimMatches(d.claim, this.participants);
             if (!returned && !superseded) return;
             this.actYield.send({ to: peerId });   // 连同跟随我的玩家一起过去
             this._demote();
@@ -635,6 +637,9 @@ class OnlineSession {
             }
         }
 
+        if (peerId !== this.hostId) this.view.closeDrawPrompt();
+        // 换了房主或任期，动作序号重新计
+        if (peerId !== this.hostId || d.term !== this.term) this._lastSeq = 0;
         this.hostId = peerId;
         this.hostKey = d.hostKey;
         this.term = d.term;
@@ -668,6 +673,7 @@ class OnlineSession {
         this.offer = null;
         this._isolated = false;
         this._reconnectedAt = null;
+        this._tentative = false;
         clearTimeout(this._takeoverTimer);
         this._greeted = null;
         this.hostId = null;
@@ -684,6 +690,7 @@ class OnlineSession {
         this._hostGone = false;
         this._strayHost = false;
         this._clearFailoverTimer();
+        this.view.closeDrawPrompt();
         if (this._connectedPeers().has(d.to)) this._sendHello();
         else this._loseHost();  // 让位目标我连不上：按房主失联处理，连上后自动报到
     }
@@ -691,6 +698,7 @@ class OnlineSession {
     _loseHost() {
         this._hostGone = true;
         this._greeted = null;   // 同一房主连接恢复后要重新报到，否则会一直显示离线
+        this.view.closeDrawPrompt();
         this.view.setStatus('房主已离开，正在等待其重连…', 'error');
         this._startFailoverTimer();
     }
@@ -750,6 +758,7 @@ class OnlineSession {
         this.seq = 0;
         this._hostGone = false;
         this._followed = false;
+        this._tentative = true;
         // 没有任何在座玩家认这个新房主：退回普通玩家重新加入，避免出现两个房主
         this._takeoverTimer = setTimeout(() => {
             if (this.active && this.isHost && !this._followed) this._open(this.roomId, false);
@@ -788,6 +797,7 @@ class OnlineSession {
         }
         if (p.colors.length) {
             this._followed = true;
+            this._tentative = false;
             this._unacked = [];   // 对方已拿到含新承诺值的名册
             if (this._reconnectedAt === null) this._reconnectedAt = Date.now();
         }
@@ -864,6 +874,8 @@ class OnlineSession {
     _onState(d) {
         if (d.term < this.term) return;
         const fresh = d.gameId !== this.gameId;
+        // 大快照分片发送，可能晚于后发的动作到达：同一局里不能退回旧序号
+        if (!fresh && d.term === this.term && d.seq < this._lastSeq) return;
         if (fresh && this.gameEngine.replaying) this.gameEngine.replay.exit();
         try {
             this.gameEngine.loadState(d.game, d.startedAt, d.elapsed);

@@ -319,7 +319,8 @@ function report(title) {
 
 /** 运行异步用例体并汇总 */
 function run(title, body) {
-  body().then(() => report(title), e => { errors.push(e); report(title); });
+  // 先让事件循环转一圈：unhandledRejection 要等微任务清空后才会触发
+  body().catch(e => { errors.push(e); }).then(drain).then(() => report(title));
 }
 
 module.exports = {

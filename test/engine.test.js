@@ -3,7 +3,7 @@
  * 运行: node test/engine.test.js
  */
 const S = require('./_sim');
-const { client, advance, settle, t, run, setup } = S;
+const { GameState, client, advance, settle, t, run, setup } = S;
 
 const captures = [];
 const banners = [];
@@ -82,6 +82,32 @@ run('引擎结算测试', async () => {
     await settle(2);
     t('[求和] 同意后和棋', c.gs.gamePhase === 'finished' && c.gs.isDraw);
     t('[存档] 和棋后不再提示续局', c.engine.persistence.loadGameState() === null);
+  }
+
+  // ===== 确认框开着时开了新局：旧的回答作废 =====
+  for (const action of ['surrender', 'draw']) {
+    const c = client();
+    c.engine.newGame(Config.DEFAULT_RULES);
+    const original = Utils.confirmModal;
+    let reply;
+    Utils.confirmModal = () => new Promise(r => { reply = r; });
+    c.engine[action]();
+    await advance(1000);
+    c.engine.newGame(Config.DEFAULT_RULES);
+    reply(true);
+    await settle();
+    Utils.confirmModal = original;
+    t(`[确认框] 旧局的 ${action} 不作用到新局`, c.gs.gamePhase === 'playing' && c.gs.eliminationOrder.length === 0, c.gs.gamePhase);
+  }
+
+  // ===== 反复悔棋后存档仍能读回 =====
+  {
+    const c = client();
+    c.engine.newGame(Config.DEFAULT_RULES);
+    for (let i = 0; i < 600; i++) { c.gs.movePiece(0, 6, 0, 5); c.gs.undoMove(); }
+    const copy = new GameState();
+    copy.load(c.gs.serialize());
+    t('[存档] 悔棋记录有上限', copy.undoLog.length === 500, String(copy.undoLog.length));
   }
 
   // ===== 选着子时认输/和棋结束：选中状态清空 =====

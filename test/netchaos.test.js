@@ -535,6 +535,43 @@ run('联机混沌测试', async () => {
     await leaveAll(all);
   }
 
+  // ===== 拿着过期凭证的掉线玩家接任（没人认账）：返场房主不能让位、回滚进度 =====
+  {
+    const { host, guests } = await table(3);
+    const [blue, green] = guests;
+    const cut = h => net.__cut(h.session.selfId, green.session.selfId);
+    cut(host);
+    await settle();
+    await advance(FAILOVER / 2);
+    const first = reload(host); cut(first); await settle(30);
+    const second = reload(first); cut(second); await settle(30);
+    await play([second, blue]); await play([second, blue]);
+    const moves = second.gs.moveHistory.length;
+    net.__heal(second.session.selfId, green.session.selfId);
+    await settle(30);
+    await advance(FAILOVER + STEP + 500);
+    await settle(30);
+    await advance(10000);
+    await settle(30);
+    const all = [second, blue, green];
+    t('返场房主保住房主身份', hostsOf(all).length === 1 && second.session.isHost, hostsOf(all).map(c => c.name).join());
+    t('进度没有回滚', moves > 0 && second.gs.moveHistory.length === moves && synced(all), `${moves} -> ${all.map(c => c.gs.moveHistory.length).join()}`);
+    await leaveAll(all);
+  }
+
+  // ===== 房主离开时关掉还开着的求和询问框 =====
+  {
+    const { host, guests } = await table(3);
+    const [blue] = guests;
+    let closed = 0;
+    const original = blue.session.view.closeDrawPrompt.bind(blue.session.view);
+    blue.session.view.closeDrawPrompt = () => { closed++; original(); };
+    kill(host);
+    await settle();
+    t('房主离开即关闭求和框', closed > 0);
+    await leaveAll(guests);
+  }
+
   // ===== 随机 churn：掉线 / 重连 / 时钟推进，局面始终一致 =====
   {
     const seed = Number(process.env.SEED) || 20261224;
