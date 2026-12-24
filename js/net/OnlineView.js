@@ -242,6 +242,7 @@ class OnlineView {
         if (!badge) return;
         badge.textContent = this.unread > 9 ? '9+' : String(this.unread);
         badge.classList.toggle('hidden', !this.unread);
+        this.el.chatOpen.setAttribute('aria-label', this.unread ? `聊天，${this.unread} 条未读` : '聊天');
     }
 }
 

@@ -320,12 +320,20 @@ class GameEngine {
             row.append(make('span', '', [nameOf(side), players.map(s => s.name).join('、')].filter(Boolean).join(' · ')));
             list.append(row);
         });
-        const waiting = this.online && !this.session.isHost;
         document.getElementById('resultBody').replaceChildren(list,
-            make('p', 'result__stats', `共 ${gs.turn - 1} 回合 · 用时 ${this.getGameDuration()}${waiting ? '\n等房主开下一局' : ''}`));
+            make('p', 'result__stats', `共 ${gs.turn - 1} 回合 · 用时 ${this.getGameDuration()}`));
         document.getElementById('resultReplayBtn').classList.toggle('hidden', !gs.moveHistory.length);
-        document.getElementById('resultAgainBtn').classList.toggle('hidden', waiting);
+        this.updateResultActions();
         if (window.gameInterface) window.gameInterface.openModal('resultModal');
+    }
+
+    /** 只有房主能开下一局；结算窗口开着时房主可能换人，所以随界面刷新 */
+    updateResultActions() {
+        const again = document.getElementById('resultAgainBtn');
+        if (!again) return;
+        const waiting = this.online && !this.session.isHost;
+        again.classList.toggle('hidden', waiting);
+        document.getElementById('resultWaiting').classList.toggle('hidden', !waiting);
     }
 
     getGameDuration() {
@@ -339,6 +347,7 @@ class GameEngine {
         this.updateGameStatus();
         this.updateSeats();
         this.updateButtons();
+        this.updateResultActions();
         this.updateBoardEnabled();
         this.updateTurnTimer();
     }

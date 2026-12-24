@@ -430,7 +430,7 @@ code{ padding:0 .3rem; border-radius:4px; background:var(--surface-2); font-fami
 .ranking .disc{ font-size:.875rem; }
 .ranking span:last-child{ min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .ranking:empty{ display:none; }
-.result__stats{ margin-top:.9rem; white-space:pre-line; font-size:.875rem; color:var(--muted); }
+.result__stats{ margin-top:.9rem; font-size:.875rem; color:var(--muted); }
 
 /* 聊天 */
 .chat-log{ display:grid; align-content:start; gap:2px; height:min(15rem, 34dvh); overflow-y:auto; padding:.6rem .8rem; border-radius:var(--r-s); background:var(--surface-2); font-size:.9375rem; }

@@ -78,7 +78,7 @@
             <span id="turnTimerRow" class="hidden"><span id="turnTimer" class="turn-timer"></span></span>
         </div>
         <nav class="topbar__tools" aria-label="工具">
-            <button id="chatOpenBtn" class="tool hidden" title="聊天"><svg class="ico"><use href="#i-chat"/></svg><span class="tool__text">聊天</span><b id="chatBadge" class="badge hidden"></b></button>
+            <button id="chatOpenBtn" class="tool hidden" title="聊天" aria-label="聊天"><svg class="ico"><use href="#i-chat"/></svg><span class="tool__text">聊天</span><b id="chatBadge" class="badge hidden"></b></button>
             <button id="replayOpenBtn" class="tool" title="对局记录"><svg class="ico"><use href="#i-list"/></svg><span class="tool__text">记录</span></button>
             <button id="rulesOpenBtn" class="tool" title="游戏规则"><svg class="ico"><use href="#i-book"/></svg><span class="tool__text">规则</span></button>
             <button id="settingsOpenBtn" class="tool" title="设置"><svg class="ico"><use href="#i-tune"/></svg><span class="tool__text">设置</span></button>
@@ -430,6 +430,7 @@
             <button class="modal-x" data-close="resultModal" title="关闭"><svg class="ico"><use href="#i-close"/></svg></button>
             <h3 id="resultTitle" class="result__title">对局结束</h3>
             <div id="resultBody"></div>
+            <p id="resultWaiting" class="result__stats hidden">等房主开下一局</p>
             <div class="modal-actions">
                 <button id="resultReplayBtn" class="btn">查看记录</button>
                 <button id="resultAgainBtn" class="btn btn--primary"><svg class="ico"><use href="#i-again"/></svg><span>再来一局</span></button>

@@ -126,8 +126,9 @@ class CDP {
           ? ['Fetch.fulfillRequest', { requestId: p.requestId, responseCode: 200, responseHeaders: [{ name: 'Content-Type', value: 'text/javascript' }], body: TRANSPORT.toString('base64') }]
           : ['Fetch.continueRequest', { requestId: p.requestId }];
         cdp.send(reply[0], reply[1], msg.sessionId).catch(() => {});
-      } else if (msg.method === 'Page.frameStartedLoading' && p.frameId === page.targetId) {
-        dropAll(page);   // 刷新/跳转：旧页面的连接消失
+      } else if (msg.method === 'Page.frameNavigated' && !p.frame.parentId) {
+        // 刷新/跳转：旧页面的连接消失。不能用 frameStartedLoading：机器忙时它会晚到，把刚进房的新页面踢掉
+        dropAll(page);
       }
     });
 
@@ -396,7 +397,10 @@ class CDP {
           await g.click('#joinRoomBtn');
         } else g = await newPage(null, `${BASE}?room=${room}`);
         guests.push(g);
-        t(`[联机] 玩家${i + 1} 加入`, await host.wait(`window.onlineSession.participants.filter(p => p.id).length === ${i + 2}`));
+        const joined = await host.wait(`window.onlineSession.participants.filter(p => p.id).length === ${i + 2}`);
+        const side = p => p.eval(`(s => ({ active: s.active, room: s.roomId, self: s.selfId, host: s.hostId, roster: !!s.roster, issue: s._joinIssue,
+          peers: s.room ? Object.keys(s.room.getPeers()) : null, seats: s.participants.map(q => q.id), lib: typeof Trystero, hidden: document.hidden }))(window.onlineSession)`);
+        t(`[联机] 玩家${i + 1} 加入`, joined, joined ? '' : J({ host: await side(host), guest: await side(g), errors: [host.errors, g.errors] }));
       }
       const all = [host, ...guests];
       await host.click('#startOnlineBtn');
@@ -428,6 +432,7 @@ class CDP {
 
       // 聊天内容只当文本
       await byColor[1].eval('window.onlineSession.sendChat(\'<img src=x onerror="window.__pwned=1">\')');
+      t('[联机] 未读数有无障碍名称', await host.wait('document.getElementById("chatOpenBtn").getAttribute("aria-label") === "聊天，1 条未读"'));
       t('[联机] 聊天显示为纯文本', await host.wait('document.querySelector("#chatLog .chat-line") && document.querySelector("#chatLog .chat-line").textContent.includes("<img")')
         && !(await host.eval('!!window.__pwned || !!document.querySelector("#chatLog img")')));
 
@@ -466,6 +471,19 @@ class CDP {
         for (const g of rest) await g.wait('window.gameEngine.gameState.gamePhase === "playing"');
         t('[联机] 第二局历史清空且同步', (await converge(rest)) && (await resigner.eval('window.gameEngine.gameState.moveHistory.length')) === 0
           && !(await resigner.eval('!document.getElementById("resultModal").classList.contains("hidden")')));
+
+        // 结算窗口开着时房主离开：接任者的窗口里要能直接开下一局
+        const again = '!document.getElementById("resultModal").classList.contains("hidden") && !document.getElementById("resultAgainBtn").classList.contains("hidden")';
+        await resigner.eval('window.onlineSession.requestResign()');
+        t('[联机] 结算时只有房主能再开一局', await newHost.wait(again) && await resigner.wait('!document.getElementById("resultModal").classList.contains("hidden")') && !(await resigner.eval(again)));
+        await newHost.close();
+        const left = rest.filter(g => g !== newHost);
+        let ready = false;
+        for (let i = 0; i < 300 && !ready; i++) {
+          for (const g of left) if (await g.eval(`window.onlineSession.isHost && ${again}`)) ready = true;
+          await sleep(100);
+        }
+        t('[联机] 结算时换了房主，新房主能再开一局', ready);
       }
       for (const p of rest) t('[联机] 无页面报错', p.errors.length === 0, p.errors.slice(0, 3).join(' | '));
     }
