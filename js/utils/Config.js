@@ -1,7 +1,6 @@
 // 游戏配置文件
 class Config {
     static BOARD_SIZE = 10;  // 10x10，河界为两格之间的视觉分隔线
-    static PLAYABLE_SIZE = 5;
     
     // 队伍配置（对角线队友）
     static TEAMS = {
@@ -70,10 +69,10 @@ class Config {
     
     // 玩家颜色配置
     static PLAYER_COLORS = {
-        0: { name: '红方', color: 'text-red-600', bg: 'bg-red-100', border: 'border-red-400' },
-        1: { name: '蓝方', color: 'text-blue-600', bg: 'bg-blue-100', border: 'border-blue-400' },
-        2: { name: '绿方', color: 'text-green-600', bg: 'bg-green-100', border: 'border-green-400' },
-        3: { name: '黑方', color: 'text-gray-800', bg: 'bg-gray-100', border: 'border-gray-400' }
+        0: { name: '红方', color: 'text-red-600' },
+        1: { name: '蓝方', color: 'text-blue-600' },
+        2: { name: '绿方', color: 'text-green-600' },
+        3: { name: '黑方', color: 'text-gray-800' }
     };
     
     // 棋子类型

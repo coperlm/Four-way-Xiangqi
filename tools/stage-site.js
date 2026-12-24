@@ -2,21 +2,18 @@
  * 四人象棋 - 站点产物暂存（只打包运行时需要的文件）
  * 运行: npm run stage:site   （deploy-pages.yml 在注入凭据之后调用）
  *
- * 为什么需要：Pages 部署默认上传整个仓库（只排除 .git/.github），会把 android/、test/、
- * tools/、assets/images、server.js 等一起发布——实测 4.6 MB vs 运行时真正需要的 0.9 MB。
+ * 为什么需要：Pages 部署默认上传整个仓库（只排除 .git/.github），会把 test/、
+ * tools/、assets/images、server.js 等一起发布，远多于运行时需要的文件。
  * 这里按白名单暂存到 .site/（不入库），并**校验** index.html / manifest.json /
  * service-worker.js 里引用的本地文件都已包含：漏一个就报错退出，避免上线才发现 404
  * （尤其是 SW 的 PRECACHE：addAll 有一个 404 整个安装都会失败）。
  */
 const fs = require('fs');
 const path = require('path');
+const { FILES, DIRS } = require('./runtime-assets');
 
 const ROOT = path.resolve(__dirname, '..');
 const OUT = path.join(ROOT, '.site');
-
-// 运行时真正会加载的（与 service-worker.js 的 PRECACHE 清单保持一致）
-const FILES = ['index.html', 'manifest.json', 'package.json', 'service-worker.js'];
-const DIRS = ['js', 'styles', 'vendor', 'assets/icons'];
 
 const read = f => fs.readFileSync(path.join(ROOT, f), 'utf8');
 const normalize = u => {
@@ -55,6 +52,13 @@ function main() {
   fs.mkdirSync(OUT, { recursive: true });
   for (const f of FILES) fs.cpSync(path.join(ROOT, f), path.join(OUT, f));
   for (const d of DIRS) fs.cpSync(path.join(ROOT, d), path.join(OUT, d), { recursive: true });
+
+  // 缓存名跟版本号走：发版即换缓存，不靠手改
+  const swPath = path.join(OUT, 'service-worker.js');
+  const sw = fs.readFileSync(swPath, 'utf8');
+  const named = sw.replace(/(const CACHE_NAME = CACHE_PREFIX \+ )'[^']*'/, `$1'${JSON.parse(read('package.json')).version}'`);
+  if (named === sw) throw new Error('service-worker.js 里找不到 CACHE_NAME 定义（结构变了？）');
+  fs.writeFileSync(swPath, named);
 
   const refs = new Set([
     ...htmlRefs(read('index.html')),

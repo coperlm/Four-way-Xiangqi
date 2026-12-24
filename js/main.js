@@ -106,7 +106,7 @@ class ChessGameApp {
         // 创建加载遮罩
         const loader = document.createElement('div');
         loader.id = 'initialLoader';
-        loader.className = 'fixed inset-0 bg-gradient-to-br from-amber-50 to-amber-100 flex items-center justify-center z-50';
+        loader.className = 'fixed inset-0 bg-gradient-to-br flex items-center justify-center z-50';
         
         loader.innerHTML = `
             <div class="text-center">
@@ -151,6 +151,7 @@ class ChessGameApp {
         if (loader) {
             loader.style.opacity = '0';
             loader.style.transition = 'opacity 0.5s';
+            loader.style.pointerEvents = 'none';   // 淡出期间不能挡住下面的点击
             
             setTimeout(() => {
                 loader.remove();
@@ -173,12 +174,15 @@ class ChessGameApp {
                 <div class="text-red-600 text-6xl mb-4">⚠️</div>
                 <h2 class="text-xl font-bold text-red-800 mb-2">游戏加载失败</h2>
                 <p class="text-red-600 mb-4">抱歉，游戏无法正常启动。</p>
-                <p class="text-sm text-gray-600 mb-4">错误信息：${error.message}</p>
-                <button onclick="location.reload()" class="bg-red-500 text-white px-4 py-2 rounded hover:bg-red-600 transition-colors">
+                <p class="init-error-detail text-sm text-gray-600 mb-4"></p>
+                <button type="button" class="bg-red-500 text-white px-4 py-2 rounded hover:bg-red-600 transition-colors">
                     重新加载页面
                 </button>
             </div>
         `;
+        // 不依赖 Utils：加载失败的脚本可能正是它
+        errorContainer.querySelector('.init-error-detail').textContent = `错误信息：${error?.message || '未知错误'}`;
+        errorContainer.querySelector('button').addEventListener('click', () => location.reload());
         
         document.body.appendChild(errorContainer);
     }
@@ -208,10 +212,6 @@ class ChessGameApp {
                 
                 const detailedMessage = `JavaScript错误: ${errorMsg}\n文件: ${filename} ${location}\n请检查控制台查看详细信息`;
                 Utils.showMessage(detailedMessage, 'error');
-                
-                // 如果是开发环境，显示更详细的错误
-                if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
-                }
             }
         });
         
@@ -250,74 +250,23 @@ class ChessGameApp {
             const saveTime = new Date(savedData.timestamp || Date.now());
             Utils.confirmModal(
                 `发现自动保存的对局（${saveTime.toLocaleString()}）\n是否继续之前的游戏？`
-            ).then(shouldContinue => {
-                if (shouldContinue && this.gameEngine) {
+            ).then(choice => {
+                // 只有明确点了“取消”才删存档；ESC / 点遮罩 / 被别的确认顶掉（null）都保留
+                if (choice === false) {
+                    persistence.clearSavedState();
+                } else if (choice && this.gameEngine) {
                     if (persistence.restoreGameState(this.gameEngine, savedData)) {
-                        this.isInitialized = true;
                         Utils.showMessage('已恢复上次对局', 'success');
                     } else {
                         Utils.showMessage('无法恢复上次对局', 'error');
                     }
-                } else {
-                    persistence.clearSavedState();
                 }
             });
         } catch (error) {
             console.warn('检查自动保存失败:', error);
         }
     }
-    
-    /**
-     * 获取应用信息
-     */
-    getAppInfo() {
-        return {
-            name: '四人象棋',
-            version: '1.0.0',
-            initialized: this.isInitialized,
-            gameEngine: this.gameEngine ? this.gameEngine.getGameInfo() : null,
-            timestamp: Date.now()
-        };
-    }
-    
-    /**
-     * 重启应用
-     */
-    restart() {
-        Utils.confirmModal('确定要重启游戏吗？这将清除当前进度。').then(ok => {
-            if (ok) location.reload();
-        });
-    }
-    
-    /**
-     * 显示应用信息
-     */
-    showAppInfo() {
-        const info = this.getAppInfo();
-        console.table(info);
-        
-        Utils.showMessage(`${info.name} v${info.version} - 运行正常`, 'info');
-    }
 }
 
 // 创建并启动应用
-const chessApp = new ChessGameApp();
-
-// 开发环境下的调试工具
-if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
-    // 添加调试快捷键
-    document.addEventListener('keydown', (e) => {
-        if (e.ctrlKey && e.shiftKey) {
-            switch (e.key) {
-                case 'I':
-                    e.preventDefault();
-                    chessApp.showAppInfo();
-                    break;
-                case 'R':
-                    e.preventDefault();
-                    chessApp.restart();
-                    break;
-            }
-        }
-    });
-}
+new ChessGameApp();

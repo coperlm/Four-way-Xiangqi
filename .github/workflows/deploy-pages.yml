@@ -3,13 +3,11 @@ name: Deploy to GitHub Pages
 on:
   # 只在“分支推送”时触发；标签推送不触发（GitHub Pages 环境不允许由 tag 部署）
   push:
-    branches: [ "回溯到不登录", main, master ]
+    branches: [ main ]
   workflow_dispatch:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: pages
@@ -19,39 +17,46 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: '20'
+          node-version: '22'
+          cache: npm
       - name: 规则 & 联机协议回归测试
-        run: npm test
+        run: |
+          npm ci
+          npm test
 
   deploy:
     needs: test
     # 兜底：仅分支可部署（tag/其它 ref 直接跳过）
     if: github.ref_type == 'branch'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22'
-      - uses: actions/configure-pages@v5
+      - uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5.0.0
       # TURN 凭据不入库：部署时从 Secret 生成 js/utils/ice-secrets.js（缺失则仅用 STUN）
       - name: 注入 TURN 凭据
         env:
           CHESS4P_TURN_JSON: ${{ secrets.CHESS4P_TURN_JSON }}
         run: node tools/inject-ice.js
-      # 只发布运行需要的文件（否则整个仓库都被发布：android/、test/、截图…，4.6MB → 0.9MB）
+      # 只发布运行需要的文件（否则 test/、截图等整个仓库都被发布）
       - name: 暂存站点产物
         run: node tools/stage-site.js
       - name: 上传静态站点
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3.0.1
         with:
           path: '.site'
       - name: 部署到 GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5

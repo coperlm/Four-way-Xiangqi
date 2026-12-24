@@ -3,12 +3,12 @@ class RuleValidator {
     constructor(gameState, pieceManager) {
         this.gameState = gameState;
         this.pieceManager = pieceManager;
+        gameState.ruleValidator = this;
+        pieceManager.ruleValidator = this;
     }
     
     /**
      * 验证移动是否合法
-     */
-    /**
      * @param {boolean} [ignoreTurn] 仅用于「预备走子」：非己方回合也按同一套规则校验收否可行。
      *        仅跳过「是否为当前回合方」这一条，其余规则不变。默认 false，行为与以往完全一致。
      */

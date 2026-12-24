@@ -1,6 +1,5 @@
 node_modules/
 tmp/
-www/
 .site/
 *.jks
 *.keystore

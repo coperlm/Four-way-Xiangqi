@@ -12,8 +12,6 @@ global.window = {};
 global.localStorage = { getItem: () => null, setItem() {}, removeItem() {} };
 global.URL = { createObjectURL: () => 'blob:x', revokeObjectURL() {} };
 global.Blob = function () {};
-const { webcrypto } = require('crypto');
-global.crypto = global.crypto || webcrypto;
 
 const path = require('path');
 const ROOT = path.join(__dirname, '..');
@@ -23,6 +21,7 @@ global.CoordinateMapper = require(path.join(ROOT, 'js/board/CoordinateMapper.js'
 const { GameState, ChessPiece } = require(path.join(ROOT, 'js/game/GameState.js'));
 global.ChessPiece = ChessPiece;
 global.GameState = GameState;
+global.Notation = require(path.join(ROOT, 'js/ui/Notation.js'));
 const Replay = require(path.join(ROOT, 'js/game/Replay.js'));
 
 let pass = 0, fail = 0; const failures = [];
@@ -43,7 +42,9 @@ const SAMPLE = [
 ].join('\n');
 
 (async () => {
+  process.exitCode = 1;   // 某个 await 永远不返回时 Node 会直接退出：默认按失败算
   const rp = new Replay({});
+  global.sha256Hex = require(path.join(ROOT, 'js/utils/sha256.js'));
   const data = rp.parse(SAMPLE);
   t('解析出 2 步走子', data.moves.length === 2, JSON.stringify(data.moves));
   t('解析出时间头', data.meta['时间'] === '2026-10-05 14:30:00', data.meta['时间']);
@@ -63,8 +64,8 @@ const SAMPLE = [
 
   // 用假引擎做回放
   const live = new GameState();
-  const br = { gameState: live, boardElement: { style: {} }, clearSelection() {}, renderPieces() {} };
-  const ge = { gameState: live, boardRenderer: br };
+  const br = { gameState: live, setEnabled() {}, cancelPremove() {}, renderPieces() {} };
+  const ge = { gameState: live, boardRenderer: br, updateUI() {}, updateMoveHistory() {} };
   const player = new Replay(ge);
   player.enter(d2);
   t('回放进入后可控制到 2 步', player.moves.length === 2 && player.active === true);
@@ -131,7 +132,51 @@ const SAMPLE = [
     p5.exit();
   }
 
+  // 真实导出 → 解析 → 回放到末尾：局面与实时对局一致（含淘汰与移除颜色）
+  {
+    const real = new GameState();
+    const pm = new (require(path.join(ROOT, 'js/board/PieceManager.js')))(real);
+    new (require(path.join(ROOT, 'js/game/RuleValidator.js')))(real, pm);
+    real.setRules({ mode: 'ffa' });
+    real.removeColor(3);
+    real.startGame();
+    real.applyMove(0, 6, 0, 5);
+    real.resign([2]);
+    real.applyMove(9, 3, 9, 4);
+    const exporter = new Replay({ gameState: real });
+    const text = exporter.exportText();
+    const data = exporter.parse(text);
+    t('导出可被解析且验签通过', exporter.verify(data) === true && data.moves.length === 2);
+    const p6 = new Replay(ge); p6.enter(data); p6.goto(2);
+    const cells = g => g.board.map(c => c.map(q => (q ? q.type + q.player : '.')).join()).join('|');
+    t('导出往返：末尾局面一致', cells(p6.replayState) === cells(real));
+    p6.exit();
+    t('没有走子时不导出', new Replay({ gameState: new GameState() }).exportText() === null);
+  }
+
+  // 复制回放文本：放进文本框（并尝试写剪贴板），粘贴回来可导入
+  {
+    const game = new GameState();
+    game.startGame();
+    game.movePiece(0, 6, 0, 5);
+    const replay = new Replay({ gameState: game });
+    const box = { value: '', select() {} };
+    replay.el = { text: box };
+    Object.defineProperty(global, 'navigator', { value: {}, configurable: true });
+    replay.copyText();
+    const parsed = replay.parse(box.value);
+    t('复制的回放文本写入文本框且可导回', parsed.moves.length === 1 && replay.verify(parsed) === true);
+  }
+
+  // 同一颜色的淘汰记录重复：拒收（否则回放每一手都扫全表）
+  {
+    let rejected = false;
+    try { rp.parse(SAMPLE + '\n淘汰 绿方 1\n淘汰 绿方 2'); } catch (e) { rejected = true; }
+    t('重复淘汰记录被拒收', rejected);
+  }
+
   console.log(`\n回放测试: ${pass} 通过, ${fail} 失败`);
   if (fail) { console.log('\n失败项:'); failures.forEach(f => console.log('  ✗ ' + f)); process.exit(1); }
   console.log('✅ 全部通过');
+  process.exitCode = 0;
 })();

@@ -1,137 +1,69 @@
 /**
- * 联机“加入阶段”回归测试：ICE 配置、找不到房主的反馈、计数文案修正
+ * 联机“加入阶段”回归测试：ICE 配置、找不到房主 / 连不上的反馈、安全上下文
  * 运行: node test/connect.test.js
  */
+const S = require('./_sim');
+const { OnlineSession, client, settle, advance, leaveAll, t, run, net } = S;
 
-global.document = {
-  getElementById: () => null,
-  createElement: () => ({ classList: { add() {}, remove() {}, contains() {} }, style: {}, appendChild() {} }),
-  addEventListener() {}
-};
-global.window = {};
-global.localStorage = { getItem: () => null, setItem() {}, removeItem() {} };
-
-const path = require('path');
-const ROOT = path.join(__dirname, '..');
-global.Config = require(path.join(ROOT, 'js/utils/Config.js'));
-global.Utils = require(path.join(ROOT, 'js/utils/Utils.js'));
-global.CoordinateMapper = require(path.join(ROOT, 'js/board/CoordinateMapper.js'));
-global.Notation = require(path.join(ROOT, 'js/ui/Notation.js'));
-const { GameState, ChessPiece } = require(path.join(ROOT, 'js/game/GameState.js'));
-global.ChessPiece = ChessPiece;
-global.GameState = GameState;
-const PieceManager = require(path.join(ROOT, 'js/board/PieceManager.js'));
-const RuleValidator = require(path.join(ROOT, 'js/game/RuleValidator.js'));
-const OnlineSession = require(path.join(ROOT, 'js/net/OnlineSession.js'));
-
-// ---- 最小 Trystero 桩：只提供 joinRoom 返回的 room 结构，并记录传入的 config ----
-global.__lastCfg = null;
-global.Trystero = {
-  selfId: 'self',
-  joinRoom(config, roomId, callbacks) {
-    global.__lastCfg = config;
-    global.__lastCallbacks = callbacks;
-    const acts = {};
-    return {
-      selfId: 'peer-' + roomId + '-' + Math.random().toString(36).slice(2, 6),
-      makeAction: (n) => (acts[n] = { onMessage: null, send() {} }),
-      onPeerJoin: null,
-      onPeerLeave: null,
-      getPeers: () => ({}),
-      leave: async () => {}
-    };
-  }
-};
-
-function fakeEngine() {
-  const gs = new GameState();
-  const pm = new PieceManager(gs);
-  const rv = new RuleValidator(gs, pm);
-  gs.ruleValidator = rv;
-  pm.ruleValidator = rv;
-  const br = {
-    clearSelection() {}, renderPieces() {}, setNetworkMode() {}, setPlayerPosition() {},
-    cancelPremove() {}, highlightLastMove() {}
-  };
-  return {
-    gameState: gs, pieceManager: pm, ruleValidator: rv, boardRenderer: br,
-    isNetworkMode: false, controlledColors: null, isGameActive: false, gameStartTime: null,
-    setControlledColors(c) { this.controlledColors = c ? c.slice() : null; },
-    updateUI() {}, updateMoveHistory() {}, autoSave() {}, endGame() {}, onMoveCompleted() {},
-    startNewGame() { gs.reset(); gs.startGame(); this.isGameActive = true; }
-  };
-}
-
-let pass = 0, fail = 0; const failures = [];
-function t(name, cond, extra) { if (cond) pass++; else { fail++; failures.push(name + (extra ? '  -> ' + extra : '')); } }
-
-(async () => {
-  // ---- Config：ICE 列表 ----
+run('联机加入阶段测试', async () => {
+  // ---- ICE ----
   const ice = Config.iceServers();
-  t('iceServers 返回非空数组', Array.isArray(ice) && ice.length > 0);
-  t('iceServers 含国内 STUN（qq）', ice.some(s => String(s.urls).includes('stun.qq.com')));
-  t('iceServers 含条目均为 {urls}／带 username', ice.every(s => s && s.urls));
-  t('默认未配置 TURN（hasTurnServer=false）', Config.hasTurnServer() === false);
-  // 运行时注入的 TURN（window.__CHESS4P_TURN__，由 tools/inject-ice.js 生成）应被合并并识别
-  global.window.__CHESS4P_TURN__ = [{ urls: 'turn:relay.example:443', username: 'u', credential: 'c' }];
-  t('注入的 TURN 被 iceServers() 合并', Config.iceServers().some(s => String(s.urls).includes('relay.example')));
-  t('注入的 TURN 让 hasTurnServer() 为真', Config.hasTurnServer() === true);
-  delete global.window.__CHESS4P_TURN__;
-  t('移除注入后 hasTurnServer() 恢复为假', Config.hasTurnServer() === false);
+  t('iceServers 非空且每项有 urls', ice.length > 0 && ice.every(s => s.urls));
+  t('含国内 STUN', ice.some(s => String(s.urls).includes('stun.qq.com')));
+  t('默认未配置 TURN', Config.hasTurnServer() === false);
+  window.__CHESS4P_TURN__ = [{ urls: 'turn:relay.example:443', username: 'u', credential: 'c' }];
+  t('注入的 TURN 被合并识别', Config.iceServers().some(s => String(s.urls).includes('relay.example')) && Config.hasTurnServer());
+  delete window.__CHESS4P_TURN__;
 
-  // ---- joinRoom 收到 rtcConfig.iceServers ----
-  const host = new OnlineSession(fakeEngine());
-  host._open('room1', true);
-  t('joinRoom 传入 rtcConfig.iceServers', !!(global.__lastCfg && global.__lastCfg.rtcConfig && global.__lastCfg.rtcConfig.iceServers.length));
-  t('房主不启动“等待房主”看门狗', host._hostWaitTimer === null);
-  t('房主计数不被误判为“正在连接房主”', host._countState() !== '正在连接房主…');
+  const host = client();
+  host.session.create();
+  await settle();
+  const cfg = net.entry(host.session.selfId).config;
+  t('joinRoom 收到 rtcConfig 与接收上限', cfg.rtcConfig.iceServers.length === ice.length && cfg.maxReceiveBytes > 0);
+  t('房主不提示“正在连接房主”', !/正在连接房主/.test(host.session.lobbyHint().text));
 
-  // ---- 来宾：未收到房主名册 ----
-  const peer = new OnlineSession(fakeEngine());
-  peer._open('room1', false);
-  t('来宾每次 joinRoom 都传 rtcConfig', !!(global.__lastCfg && global.__lastCfg.rtcConfig && global.__lastCfg.rtcConfig.iceServers.length));
-  t('来宾未收到名册：计数为“正在连接房主…”', peer._countState() === '正在连接房主…', peer._countState());
-  t('来宾已启动看门狗', !!peer._hostWaitTimer);
-  t('来宾初始 joinIssue 为空', peer._joinIssue === null);
-
-  // ---- 来宾：收到房主名册 → 恢复正常计数、撤销看门狗 ----
-  peer._onRoster({ hostId: 'h1', count: 1, started: false, seats: [{ host: true, online: true, colors: [] }] });
-  t('收到名册后计数恢复（还差 1 人）', peer._countState() === '还差 1 人可开始', peer._countState());
-  t('收到名册后看门狗已撤销', peer._hostWaitTimer === null);
-  t('收到名册后 joinIssue 清空', peer._joinIssue === null);
-
-  // ---- 看门狗超时（无房主）----
-  const peer2 = new OnlineSession(fakeEngine());
-  peer2._open('room2', false);
-  peer2._onHostWaitTimeout();
-  t('看门狗超时置 joinIssue=no-host', peer2._joinIssue === 'no-host');
-  t('no-host 文案含“找不到房主”与房间号', /找不到房主/.test(peer2._joinIssueText() || '') && peer2._joinIssueText().includes('room2'));
-  t('超时后来宾计数仍为“正在连接房主…”（由大厅提示区分文案）', peer2._countState() === '正在连接房主…');
+  // ---- 房间号不存在 ----
+  const lost = client();
+  lost.session.join('nobody99');
+  await settle();
+  t('未收到名册前提示正在连接', /正在连接房主/.test(lost.session.lobbyHint().text));
+  await advance(OnlineSession.HOST_WAIT_MS + 100);
+  const hint = lost.session.lobbyHint();
+  t('超时提示找不到房主与房间号', hint.error === true && /未找到房主/.test(hint.text) && hint.text.includes('nobody99'));
+  t('状态行同样提示', /找不到房主/.test(lost.statuses[lost.statuses.length - 1]));
 
   // ---- 建连失败回调 ----
-  const peer3 = new OnlineSession(fakeEngine());
-  peer3._open('room3', false);
-  peer3._onJoinError({ error: 'could not connect to peer x after exchanging SDP', peerId: 'p' });
-  t('onJoinError 置 joinIssue=connect-failed', peer3._joinIssue === 'connect-failed');
-  t('connect-failed 文案含“无法连接到房主”', /无法连接到房主/.test(peer3._joinIssueText() || ''));
-  t('已有 connect-failed 时看门狗超时不覆盖', (peer3._onHostWaitTimeout(), peer3._joinIssue === 'connect-failed'));
-  // 已连上房主后，迟到的建连失败应被忽略
-  peer3._onRoster({ hostId: 'h', count: 1, started: false, seats: [] });
-  peer3._onJoinError({ error: 'late error' });
-  t('已连上房主后忽略迟到的建连失败', peer3._joinIssue === null);
-  // 房主侧的建连失败不产生用户可见问题标记
-  host._onJoinError({ error: 'peer failed' });
-  t('房主忽略 onJoinError', host._joinIssue === null);
+  const blocked = client();
+  blocked.session.join('nobody88');
+  await settle();
+  const warn = console.warn;
+  console.warn = () => {};
+  net.entry(blocked.session.selfId).callbacks.onJoinError({ error: 'could not connect after exchanging SDP' });
+  console.warn = warn;
+  t('建连失败给出专门提示', /无法连接到房主/.test(blocked.session.lobbyHint().text));
+  await advance(OnlineSession.HOST_WAIT_MS + 100);
+  t('超时不覆盖更具体的提示', /无法连接到房主/.test(blocked.session.lobbyHint().text));
 
-  // ---- 离开：清空计时器与标记 ----
-  await peer2.leave();
-  t('离开后清空看门狗', peer2._hostWaitTimer === null);
-  t('离开后清空 joinIssue', peer2._joinIssue === null);
-  await peer3.leave();
-  await peer.leave();
-  await host.leave();
+  // ---- 房主出现后提示清除 ----
+  const early = client();
+  early.session.join('later234');
+  await advance(OnlineSession.HOST_WAIT_MS + 100);
+  const late = client();
+  late.session._open('later234', true);
+  await settle();
+  t('房主到场后错误提示消失', !early.session.lobbyHint().error && /当前 2 人/.test(early.session.lobbyHint().text), early.session.lobbyHint().text);
 
-  console.log(`\n联机加入阶段测试: ${pass} 通过, ${fail} 失败`);
-  if (fail) { console.log('失败项:'); failures.forEach(f => console.log('  - ' + f)); process.exit(1); }
-  console.log('✅ 全部通过');
-})();
+  // ---- 房间号校验 ----
+  const bad = client();
+  bad.session.join('!!');
+  t('非法房间号不建立会话', bad.session.active === false && /房间号无效/.test(bad.statuses[0]));
+
+  // ---- 非安全上下文 ----
+  globalThis.isSecureContext = false;
+  const insecure = client();
+  insecure.session.create();
+  t('http 局域网地址下明确提示而非静默失败', insecure.session.active === false && /HTTPS/.test(insecure.statuses[0]));
+  delete globalThis.isSecureContext;
+
+  await leaveAll([host, lost, blocked, early, late]);
+});

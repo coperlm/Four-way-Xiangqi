@@ -1,21 +1,20 @@
 {
   "name": "four-player-chess",
-  "version": "2.2.4",
+  "version": "2.3.0",
   "description": "四人象棋（本地 / 联机）",
   "private": true,
   "engines": {
     "node": ">=22"
   },
   "scripts": {
-    "test": "node test/logic.test.js && node test/engine.test.js && node test/online.test.js && node test/connect.test.js && node test/snapshot.test.js && node test/netchaos.test.js && node test/replay.test.js && node test/persist.test.js && node test/deep.test.js && node test/stress.test.js && node test/netstress.test.js",
+    "test": "node --test test/*.test.js",
     "inject:ice": "node tools/inject-ice.js",
     "stage:site": "node tools/stage-site.js",
     "vendor:trystero": "node tools/build-vendor.js",
     "preserve": "node tools/inject-ice.js",
     "serve": "node server.js",
     "e2e": "node tools/inject-ice.js && node test/e2e/run.js",
-    "build:web": "node tools/inject-ice.js && node tools/build-web.js",
-    "cap:sync": "npm run build:web && cap sync android"
+    "e2e:p2p": "node tools/inject-ice.js && node test/e2e/p2p.js"
   },
   "keywords": [
     "chess",
@@ -26,8 +25,8 @@
   ],
   "license": "MIT",
   "devDependencies": {
-    "@capacitor/android": "^8.5.2",
-    "@capacitor/cli": "^8.5.2",
-    "@capacitor/core": "^8.5.2"
+    "@noble/secp256k1": "3.2.0",
+    "esbuild": "0.28.2",
+    "trystero": "0.26.0"
   }
 }

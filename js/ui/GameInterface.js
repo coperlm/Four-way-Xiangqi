@@ -2,7 +2,6 @@
 class GameInterface {
     constructor(gameEngine) {
         this.gameEngine = gameEngine;
-        this.gameEngine.gameInterface = this;
         this.configured = false;   // 是否已做过对局设置（未设置不允许开局）
         
         // 联机会话（Trystero）
@@ -28,11 +27,77 @@ class GameInterface {
      * 初始化界面
      */
     initialize() {
-        this.setupResponsiveLayout();
-        this.initializeTooltips();
-        this.updateInterface();
+        this._addTooltips();
+        this._wireDialogs();
         this._wireSetup();
         this.openSetup(); // 默认不开始，先让玩家设置
+    }
+
+    // ================= 弹窗无障碍：焦点移入 / Tab 不出框 / 关闭后还原 =================
+    _wireDialogs() {
+        // DOM 顺序；部分弹窗由其他模块直接增删 .hidden，所以统一监听 class 而不是只挂在 openModal 上
+        this._dialogs = [...document.querySelectorAll('.modal-overlay, .draw-prompt')];
+        this._openDialogs = new Set();
+        this._openers = new Map(); // 弹窗 → 打开它之前的焦点元素
+        const observer = new MutationObserver(records => records.forEach(r => this._syncDialog(r.target)));
+        this._dialogs.forEach(d => {
+            d.firstElementChild.tabIndex = -1;
+            observer.observe(d, { attributes: true, attributeFilter: ['class'] });
+        });
+        document.addEventListener('focusin', e => {
+            const d = this._dialogs.find(x => x.contains(e.target));
+            // 只记最初的来源：上层弹窗关闭后焦点回落不能把它覆盖掉
+            if (d && !this._openers.has(d) && e.relatedTarget && !d.contains(e.relatedTarget)) {
+                this._openers.set(d, e.relatedTarget);
+            }
+        });
+    }
+
+    _syncDialog(d) {
+        const open = !d.classList.contains('hidden');
+        if (open === this._openDialogs.has(d)) return;
+        const active = document.activeElement;
+        if (open) {
+            this._openDialogs.add(d);
+            // 聚焦弹窗本体（而非首个按钮）：不会误触确认，也不会弹出手机键盘
+            if (!d.contains(active)) d.firstElementChild.focus({ preventScroll: true });
+            return;
+        }
+        this._openDialogs.delete(d);
+        const opener = this._openers.get(d);
+        this._openers.delete(d);
+        if (active !== document.body && !d.contains(active)) return; // 焦点已被别处接手
+        const top = this._topDialog();
+        if (opener && opener.isConnected && opener.getClientRects().length && !opener.disabled
+            && (!top || top.contains(opener))) {
+            opener.focus({ preventScroll: true });
+        } else if (top) {
+            top.firstElementChild.focus({ preventScroll: true });
+        } else if (d.contains(active)) {
+            active.blur();
+        }
+    }
+
+    /** 视觉上最上层的打开弹窗（z-index 相同时后出现者在上） */
+    _topDialog() {
+        let top = null, topZ = -Infinity;
+        for (const d of this._dialogs) {
+            if (d.classList.contains('hidden')) continue;
+            const z = Number(getComputedStyle(d).zIndex) || 0;
+            if (z >= topZ) { top = d; topZ = z; }
+        }
+        return top;
+    }
+
+    _trapTab(e, d) {
+        const items = [...d.querySelectorAll('button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])')]
+            .filter(n => !n.disabled && n.getClientRects().length);
+        if (!items.length) { e.preventDefault(); return; }
+        const first = items[0], last = items[items.length - 1];
+        const at = items.indexOf(document.activeElement);
+        if (at < 0) { e.preventDefault(); (e.shiftKey ? last : first).focus(); }
+        else if (e.shiftKey && at === 0) { e.preventDefault(); last.focus(); }
+        else if (!e.shiftKey && at === items.length - 1) { e.preventDefault(); first.focus(); }
     }
 
     // ================= 弹窗：设置 / 联机 / 记录 / 规则 =================
@@ -56,21 +121,25 @@ class GameInterface {
         bind('rulesOpenBtn', () => this.openRules());
         bind('resultReplayBtn', () => { this.closeModalById('resultModal'); this.openReplay(); });
 
-        // 统一：关闭按钮（✕ 或任意带 data-close 的按钮）+ 点击遮罩关闭 + ESC 关闭最上层弹窗 + 无障碍标注
+        // 统一：关闭按钮（✕ 或任意带 data-close 的按钮）+ 点击遮罩关闭 + ESC 关闭最上层弹窗
         document.querySelectorAll('[data-close]').forEach(btn => {
             if (btn.classList.contains('modal-x')) btn.setAttribute('aria-label', '关闭');
             btn.addEventListener('click', () => this.closeModalById(btn.dataset.close));
         });
         document.querySelectorAll('.modal-overlay').forEach(ov => {
-            ov.setAttribute('role', 'dialog');
-            ov.setAttribute('aria-modal', 'true');
             ov.addEventListener('click', (e) => { if (e.target === ov) ov.classList.add('hidden'); });
         });
         document.addEventListener('keydown', (e) => {
-            if (e.key !== 'Escape') return;
-            const open = [...document.querySelectorAll('.modal-overlay')].filter(m => !m.classList.contains('hidden'));
-            if (open.length) { open[open.length - 1].classList.add('hidden'); return; }
-            // 没有弹窗时，ESC 取消防预备走子
+            if (e.key !== 'Escape' && e.key !== 'Tab') return;
+            const top = this._topDialog();
+            if (e.key === 'Tab') { if (top) this._trapTab(e, top); return; }
+            if (top) {
+                // 二次确认必须经 dismissConfirm 关闭，否则它的 Promise 永远悬着；求和询问只能点按钮回答
+                if (top.id === 'confirmModal') Utils.dismissConfirm();
+                else if (top.classList.contains('modal-overlay')) top.classList.add('hidden');
+                return;
+            }
+            // 没有弹窗时，ESC 取消预备走子
             const br = this.gameEngine && this.gameEngine.boardRenderer;
             if (br && br.cancelPremove) br.cancelPremove();
         });
@@ -139,86 +208,12 @@ class GameInterface {
         this.closeSetup();
     }
     
-    /**
-     * 设置响应式布局
-     */
-    setupResponsiveLayout() {
-        // 检测屏幕尺寸并调整布局
-        this.adjustLayoutForScreen();
-        
-        // 监听窗口大小变化
-        window.addEventListener('resize', Utils.debounce(() => {
-            this.adjustLayoutForScreen();
-        }, 250));
-    }
-    
-    /**
-     * 根据屏幕尺寸调整布局
-     */
-    adjustLayoutForScreen() {
-        const width = window.innerWidth;
-        const height = window.innerHeight;
-        
-        // 小屏幕适配
-        if (width < 768) {
-            this.enableMobileLayout();
-        } else {
-            this.enableDesktopLayout();
+    _addTooltips() {
+        const tooltips = { undoBtn: '撤销上一步移动', surrenderBtn: '认输' };
+        for (const [id, text] of Object.entries(tooltips)) {
+            const el = document.getElementById(id);
+            if (el) el.title = text;
         }
-        
-        // 调整棋盘大小
-        this.adjustBoardSize();
-    }
-    
-    /**
-     * 启用移动端布局（布局由 CSS 媒体查询负责，这里不再隐藏侧栏）
-     */
-    enableMobileLayout() {
-        // no-op：窄屏通过 CSS 让棋盘置顶、面板堆叠
-    }
-    
-    /**
-     * 启用桌面端布局
-     */
-    enableDesktopLayout() {
-        // no-op
-    }
-    
-    /**
-     * 调整棋盘大小
-     */
-    adjustBoardSize() {
-        // 棋盘由 BoardRenderer 监听窗口变化自行重渲；这里只同步“移动历史”高度
-        const renderer = this.gameEngine && this.gameEngine.boardRenderer;
-        if (renderer && renderer._syncHistoryHeight) {
-            renderer._syncHistoryHeight();
-        }
-    }
-    
-    /**
-     * 初始化工具提示
-     */
-    initializeTooltips() {
-        // 为各种元素添加工具提示
-        this.addTooltip('#undoBtn', '撤销上一步移动');
-        this.addTooltip('#surrenderBtn', '当前玩家认输');
-    }
-    
-    /**
-     * 添加工具提示
-     */
-    addTooltip(selector, text) {
-        const element = document.querySelector(selector);
-        if (element) {
-            element.title = text;
-        }
-    }
-    
-    /**
-     * 更新界面
-     */
-    updateInterface() {
-        this.adjustLayoutForScreen();
     }
 }
 

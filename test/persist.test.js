@@ -1,105 +1,127 @@
 /**
- * 存档（localStorage）保存/恢复 测试
+ * 存档 保存/恢复 测试（真实 GameEngine + 存档 + 序列化）
  * 运行: node test/persist.test.js
  */
-global.document = {
-  getElementById: () => null,
-  createElement: () => ({ classList: { add() {}, remove() {}, contains() {} }, style: {}, appendChild() {} }),
-  addEventListener() {}
-};
-global.window = {};
-// 真实可用的内存版 localStorage
-const _store = {};
-global.localStorage = {
-  getItem: k => (k in _store ? _store[k] : null),
-  setItem: (k, v) => { _store[k] = String(v); },
-  removeItem: k => { delete _store[k]; }
-};
+const S = require('./_sim');
+const { client, t, run, settle, store } = S;
 
-const path = require('path');
-const ROOT = path.join(__dirname, '..');
-global.Config = require(path.join(ROOT, 'js/utils/Config.js'));
-global.Utils = require(path.join(ROOT, 'js/utils/Utils.js'));
-global.CoordinateMapper = require(path.join(ROOT, 'js/board/CoordinateMapper.js'));
-const { GameState, ChessPiece } = require(path.join(ROOT, 'js/game/GameState.js'));
-global.ChessPiece = ChessPiece;
-global.GameState = GameState;
-const GameStatePersistence = require(path.join(ROOT, 'js/utils/GameStatePersistence.js'));
+const play = (c, moves) => moves.forEach(([a, b, x, y]) => {
+  if (!c.engine.perform({ type: 'move', from: [a, b], to: [x, y] })) throw new Error('走法不成立 ' + [a, b, x, y]);
+});
 
-let pass = 0, fail = 0; const failures = [];
-function t(name, cond, extra) { if (cond) pass++; else { fail++; failures.push(name + (extra ? '  -> ' + extra : '')); } }
+run('存档测试', async () => {
+  // ===== 吃子后读档再悔棋：被吃子是完整棋子对象，朝向与回合号都在 =====
+  {
+    const a = client('p1');
+    a.engine.newGame({ mode: 'team', victory: 'last_team' });
+    S.setup(a.gs, [
+      ['king', 0, 0, 9], ['rook', 0, 3, 6], ['king', 1, 9, 0], ['king', 2, 9, 9], ['king', 3, 0, 0],
+      ['pawn', 2, 3, 4, 'left']
+    ], 0);
+    a.gs.turn = 7;
+    play(a, [[3, 6, 3, 4]]);
+    const before = a.gs.serialize();
 
-function engineStub(gs) {
-  return { gameState: gs, boardRenderer: { reset() {} }, updateUI() {}, updateMoveHistory() {} };
-}
+    const b = client('p1');
+    const data = b.engine.persistence.loadGameState();
+    t('[读档] 有存档', !!data);
+    t('[读档] 恢复成功', b.engine.persistence.restoreGameState(b.engine, data) === true);
+    t('[读档] 局面逐项一致', JSON.stringify(b.gs.serialize()) === JSON.stringify(before));
+    const captured = b.gs.getLastMove().captured;
+    t('[读档] 被吃子是棋子对象且带朝向', captured && captured.getName() === '卒' && captured.facing === 'left');
 
-{
-  const p = new GameStatePersistence();
-  const gs = new GameState();
-  gs.setRules({ mode: 'team', victory: 'last_team', friendlyFire: false });
-  gs.startGame();
+    t('[读档] 悔棋成功', b.engine.perform({ type: 'undo' }) === true);
+    const restored = b.gs.getPiece(3, 4);
+    t('[读档] 悔棋复活的兵朝向正确', restored && restored.facing === 'left' && restored.getName() === '卒');
+    t('[读档] 悔棋后回合号是数字', b.gs.turn === 7, String(b.gs.turn));
+    t('[读档] 复活的兵可以走', b.engine.ruleValidator.getValidMoves(3, 4, true).length > 0);
+  }
 
-  // 走两手 + 一次吃子 + 一次悔棋（覆盖 moves / captured / undoLog）
-  gs.movePiece(0, 6, 0, 5);                 // 红兵
-  gs.currentPlayer = 2;
-  gs.movePiece(9, 6, 9, 5);                 // 绿卒
-  gs.undoMove();                            // 悔棋 -> undoLog
+  // ===== 读档带回规则：下一局与导出沿用存档规则 =====
+  {
+    const a = client('p2');
+    a.engine.newGame({ mode: 'ffa' });
+    play(a, [[0, 6, 0, 5]]);
+    const b = client('p2');
+    b.engine.persistence.restoreGameState(b.engine, b.engine.persistence.loadGameState());
+    t('[规则] 读档后局面规则为混战', b.gs.rules.mode === 'ffa');
+    t('[规则] 读档后房间设置同步', b.session.settings.mode === 'ffa');
+    t('[规则] 导出的回放带混战规则', b.replay.parse(b.replay.exportText()).rules.mode === 'ffa');
+  }
 
-  // 记一个淘汰（模拟有人被吃将）
-  gs.eliminatePlayer(3);
+  // ===== 3 人组队移除的颜色、淘汰记录、悔棋记录 =====
+  {
+    const a = client('p3');
+    a.engine.newGame(Config.DEFAULT_RULES, [3]);
+    play(a, [[0, 6, 0, 5], [9, 6, 9, 5]]);
+    a.engine.perform({ type: 'undo' });
+    const b = client('p3');
+    b.engine.persistence.restoreGameState(b.engine, b.engine.persistence.loadGameState());
+    t('[字段] outOfPlay 保留', JSON.stringify(b.gs.outOfPlay) === '[3]' && b.gs.pieceCounts[3] === 0);
+    t('[字段] undoLog 保留', b.gs.undoLog.length === 1 && b.gs.undoLog[0].player === 2);
+    t('[字段] 开始时间保留', b.engine.gameStartTime === a.engine.gameStartTime);
+  }
 
-  const startAt = Date.now() - 65000;   // 模拟已开局 65 秒
-  const ok = p.saveGameState(gs, startAt);
-  t('保存成功', ok === true);
+  // ===== 终局 / 过期 / 损坏的存档不再提示 =====
+  {
+    const c = client('p4');
+    const key = c.engine.persistence.storageKey;
+    c.engine.newGame(Config.DEFAULT_RULES);
+    const snapshot = JSON.parse(store.get(key));
+    const put = data => store.set(key, typeof data === 'string' ? data : JSON.stringify(data));
 
-  const raw = localStorage.getItem('chess_game_state');
-  const saved = JSON.parse(raw);
-  t('存档为 v3 且用紧凑 pieces（无嵌套 board）', saved.v === 3 && Array.isArray(saved.pieces) && saved.board === undefined, 'v=' + saved.v);
-  t('存档不再冗余保存 pieceCounts', saved.pieceCounts === undefined);
-  t('存档保存了 winner/isDraw/eliminationOrder', ('winner' in saved) && ('isDraw' in saved) && Array.isArray(saved.eliminationOrder));
+    put({ ...snapshot, game: { ...snapshot.game, phase: 'finished' } });
+    t('[清理] 终局存档返回 null 并删除', c.engine.persistence.loadGameState() === null && !store.has(key));
+    put({ ...snapshot, timestamp: Date.now() - 25 * 3600 * 1000 });
+    t('[清理] 过期存档删除', c.engine.persistence.loadGameState() === null && !store.has(key));
+    const logError = console.error;
+    console.error = () => {};
+    put('{坏的');
+    t('[清理] 损坏存档删除', c.engine.persistence.loadGameState() === null && !store.has(key));
+    console.error = logError;
 
-  // 恢复
-  const gs2 = new GameState();
-  const eng = engineStub(gs2);
-  const restored = p.restoreGameState(eng, p.loadGameState());
-  t('恢复成功', restored === true);
-  t('恢复后本局开始时间保留（用于“游戏时长”）', eng.gameStartTime === startAt, String(eng.gameStartTime));
-  t('棋盘棋子数一致', (() => { let a = 0, b = 0; for (let x = 0; x < 10; x++) for (let y = 0; y < 10; y++) { if (gs.board[x][y]) a++; if (gs2.board[x][y]) b++; } return a === b; })());
-  t('兵/卒 facing 保留', gs2.getPiece(0, 5) && gs2.getPiece(0, 5).facing === 'up');
-  t('棋子计数重算正确', JSON.stringify(gs2.pieceCounts) === JSON.stringify(gs.pieceCounts), JSON.stringify(gs2.pieceCounts));
-  t('currentPlayer/turn 一致', gs2.currentPlayer === gs.currentPlayer && gs2.turn === gs.turn);
-  t('rules 一致', gs2.rules.mode === 'team' && gs2.rules.victory === 'last_team');
-  t('eliminationOrder 保留（不再丢失）', gs2.eliminationOrder.includes(3));
-  t('moveHistory 还原为富对象（from.x 存在）', gs2.moveHistory.length === 1 && gs2.moveHistory[0].from && gs2.moveHistory[0].from.x === 0, JSON.stringify(gs2.moveHistory[0]));
-  t('undoLog 保留', gs2.undoLog.length === 1 && gs2.undoLog[0].player === 2, JSON.stringify(gs2.undoLog));
+    const before = JSON.stringify(c.gs.serialize());
+    const bad = JSON.parse(JSON.stringify(snapshot));
+    bad.game.pieces[0][0] = 3.5;
+    const originalError = console.error;
+    console.error = () => {};
+    const ok = c.engine.persistence.restoreGameState(c.engine, bad);
+    console.error = originalError;
+    t('[校验] 非法坐标拒绝恢复且局面不变', ok === false && JSON.stringify(c.gs.serialize()) === before);
+  }
 
-  // v2 兼容：旧版嵌套 board + moveHistory 对象
-  const v2 = {
-    v: 2, timestamp: Date.now(), rules: { mode: 'ffa', victory: 'last_team', friendlyFire: false },
-    gamePhase: 'playing', currentPlayer: 0, turn: 5,
-    board: (() => { const b = []; for (let x = 0; x < 10; x++) { b[x] = []; for (let y = 0; y < 10; y++) b[x][y] = null; } b[0][9] = { type: 'king', player: 0, facing: null }; b[9][0] = { type: 'king', player: 1, facing: null }; return b; })(),
-    moveHistory: [{ player: 0, piece: 'pawn', from: { x: 0, y: 6 }, to: { x: 0, y: 5 }, captured: null }]
-  };
-  const gs3 = new GameState();
-  const ok3 = p.restoreGameState(engineStub(gs3), v2);
-  t('v2 旧存档仍可恢复', ok3 === true && gs3.getPiece(0, 9) && gs3.moveHistory.length === 1);
-  t('v2 恢复后计数重算', gs3.pieceCounts[0] === 1 && gs3.pieceCounts[1] === 1);
-}
+  // ===== 上一版本（v3）存档仍可继续 =====
+  {
+    const c = client('p5');
+    const pieces = [[0, 9, 'king', 0, 0], [9, 0, 'king', 1, 0], [9, 9, 'king', 2, 0], [0, 0, 'king', 3, 0], [0, 5, 'pawn', 0, 'up']];
+    store.set(c.engine.persistence.storageKey, JSON.stringify({
+      v: 3, timestamp: Date.now(), rules: Config.DEFAULT_RULES, gamePhase: 'playing', currentPlayer: 2, turn: 2,
+      gameStartTime: Date.now() - 1000, winner: null, isDraw: false, ranking: null,
+      eliminationOrder: [], eliminationLog: [], outOfPlay: [], pieces,
+      moves: [[0, 'pawn', 0, 6, 0, 5, -1, -1]], undos: []
+    }));
+    const data = c.engine.persistence.loadGameState();
+    t('[v3] 可读取并恢复', !!data && c.engine.persistence.restoreGameState(c.engine, data));
+    t('[v3] 悔棋后回合号正确', c.engine.perform({ type: 'undo' }) && c.gs.turn === 1 && c.gs.currentPlayer === 0, String(c.gs.turn));
+  }
 
-// 3 人组队：开局移除的第 4 色（outOfPlay）应随存档保留
-{
-  const p2 = new GameStatePersistence();
-  const g3 = new GameState();
-  g3.setRules({ mode: 'team', victory: 'any_king', friendlyFire: false });
-  g3.startGame();
-  g3.removeColor(3);
-  p2.saveGameState(g3, Date.now());
-  const g4 = new GameState();
-  p2.restoreGameState(engineStub(g4), p2.loadGameState());
-  t('存档保留 outOfPlay', JSON.stringify(g4.outOfPlay) === '[3]', JSON.stringify(g4.outOfPlay));
-  t('恢复后第 4 色无子', g4.pieceCounts[3] === 0 && !g4.hasKing(3));
-}
-
-console.log(`\n存档测试: ${pass} 通过, ${fail} 失败`);
-if (fail) { console.log('\n失败项:'); failures.forEach(f => console.log('  ✗ ' + f)); process.exit(1); }
-console.log('✅ 全部通过');
+  // ===== 联机对局不覆盖也不清掉单机存档 =====
+  {
+    const solo = client('p6');
+    solo.engine.newGame(Config.DEFAULT_RULES);
+    play(solo, [[0, 6, 0, 5]]);
+    const saved = store.get(solo.engine.persistence.storageKey);
+    solo.session.create();
+    const guest = client('p6-guest');
+    guest.session.join(solo.session.roomId);
+    await settle();
+    solo.session.startMatch();
+    await settle();
+    solo.session.requestResign();
+    await settle();
+    t('[联机] 对局确已结束', solo.gs.gamePhase === 'finished');
+    t('[联机] 单机存档原样保留', store.get(solo.engine.persistence.storageKey) === saved);
+    await solo.session.leave();
+    await guest.session.leave();
+  }
+});

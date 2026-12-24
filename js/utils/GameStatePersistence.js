@@ -1,52 +1,18 @@
-// 游戏状态保存管理器（localStorage）
-// 存档格式 v3：紧凑化——棋盘只存有子的格子、走子/悔棋用数组；棋子计数改为恢复时重算。
-// 兼容读取 v2（board 为 10×10 嵌套对象）。
+// 本地对局存档（localStorage）。局面部分就是 GameState.serialize()，与联机快照同一套格式。
+// 联机对局不写这里（房主的局面随房间记录保存，见 OnlineSession），因此联机不会覆盖或清掉单机存档。
 class GameStatePersistence {
     constructor() {
         this.storageKey = 'chess_game_state';
     }
 
-    /**
-     * 保存游戏状态（紧凑格式）
-     */
     saveGameState(gameState, startedAt) {
         try {
-            const pieces = [];
-            for (let x = 0; x < Config.BOARD_SIZE; x++) {
-                for (let y = 0; y < Config.BOARD_SIZE; y++) {
-                    const p = gameState.board[x][y];
-                    if (p) pieces.push([x, y, p.type, p.player, p.facing || 0]);
-                }
-            }
-            const moves = gameState.moveHistory.map(m => [
-                m.player, m.piece, m.from.x, m.from.y, m.to.x, m.to.y,
-                m.captured ? m.captured.player : -1, m.captured ? m.captured.type : -1
-            ]);
-            const undos = (gameState.undoLog || []).map(m => [
-                m.player, m.piece, m.from.x, m.from.y, m.to.x, m.to.y, m.atMove || 0
-            ]);
-
-            const saveData = {
-                v: 3,
+            localStorage.setItem(this.storageKey, JSON.stringify({
+                v: 4,
                 timestamp: Date.now(),
-                online: !!(typeof window !== 'undefined' && window.onlineSession && window.onlineSession.active),
-                rules: gameState.rules,
-                gamePhase: gameState.gamePhase,
-                currentPlayer: gameState.currentPlayer,
-                turn: gameState.turn,
-                gameStartTime: startedAt || null,   // 本局开始时间（用于“游戏时长”）
-                winner: gameState.winner === undefined ? null : gameState.winner,
-                isDraw: !!gameState.isDraw,
-                ranking: gameState.ranking || null,
-                eliminationOrder: gameState.eliminationOrder || [],
-                eliminationLog: gameState.eliminationLog || [],
-                outOfPlay: gameState.outOfPlay || [],
-                pieces,   // [[x,y,type,player,facing]]
-                moves,    // [[player,piece,fx,fy,tx,ty,capPlayer,capType]]
-                undos     // [[player,piece,fx,fy,tx,ty,atMove]]
-            };
-
-            localStorage.setItem(this.storageKey, JSON.stringify(saveData));
+                startedAt: startedAt || null,
+                game: gameState.serialize()
+            }));
             return true;
         } catch (error) {
             console.error('Failed to save game state:', error);
@@ -55,16 +21,17 @@ class GameStatePersistence {
     }
 
     /**
-     * 加载存档（超 24 小时自动清理）
+     * 读取可继续的存档；超过 24 小时、已终局或损坏的存档会被清掉并返回 null。
      */
     loadGameState() {
         try {
-            const savedData = localStorage.getItem(this.storageKey);
-            if (!savedData) return null;
-            const parseData = JSON.parse(savedData);
-            const hoursPassed = (Date.now() - (parseData.timestamp || 0)) / (1000 * 60 * 60);
-            if (hoursPassed > 24) { this.clearSavedState(); return null; }
-            return parseData;
+            const raw = localStorage.getItem(this.storageKey);
+            if (!raw) return null;
+            let data = JSON.parse(raw);
+            if (data.v === 3) data = this._fromV3(data);
+            const expired = (Date.now() - (data.timestamp || 0)) > 24 * 60 * 60 * 1000;
+            if (expired || !data.game || data.game.phase !== 'playing') { this.clearSavedState(); return null; }
+            return data;
         } catch (error) {
             console.error('Failed to load game state:', error);
             this.clearSavedState();
@@ -72,80 +39,31 @@ class GameStatePersistence {
         }
     }
 
-    /**
-     * 恢复存档到游戏引擎（兼容 v2/v3）
-     */
+    /** 升级前一版本留下的存档（未记录每手回合号与被吃兵的朝向） */
+    _fromV3(d) {
+        const moves = d.moves || [];
+        return {
+            v: 4,
+            timestamp: d.timestamp,
+            startedAt: d.gameStartTime || null,
+            online: d.online,
+            game: {
+                rules: d.rules, phase: d.gamePhase, cp: d.currentPlayer, turn: d.turn,
+                winner: d.winner === undefined ? null : d.winner, draw: !!d.isDraw, ranking: d.ranking || null,
+                elim: d.eliminationOrder || [],
+                elimLog: (d.eliminationLog || []).map(e => [e.player, e.atMove]),
+                out: d.outOfPlay || [],
+                pieces: d.pieces || [],
+                moves: moves.map((m, i) => [m[0], m[1], m[2], m[3], m[4], m[5],
+                    Math.max(1, d.turn - (moves.length - i)), m[6], m[6] >= 0 ? m[7] : 0, 0]),
+                undos: d.undos || []
+            }
+        };
+    }
+
     restoreGameState(gameEngine, savedData) {
         try {
-            if (!savedData || !gameEngine || (!savedData.pieces && !savedData.board)) return false;
-            const gs = gameEngine.gameState;
-
-            // 清空并重建棋盘
-            for (let x = 0; x < Config.BOARD_SIZE; x++) {
-                for (let y = 0; y < Config.BOARD_SIZE; y++) gs.board[x][y] = null;
-            }
-            if (savedData.pieces) {
-                for (const [x, y, type, player, facing] of savedData.pieces) {
-                    if (Utils.isValidPosition(x, y)) gs.board[x][y] = new ChessPiece(type, player, x, y, facing || null);
-                }
-            } else {
-                // v2 兼容
-                for (let x = 0; x < Config.BOARD_SIZE; x++) {
-                    for (let y = 0; y < Config.BOARD_SIZE; y++) {
-                        const d = savedData.board[x] ? savedData.board[x][y] : null;
-                        gs.board[x][y] = d ? new ChessPiece(d.type, d.player, x, y, d.facing || null) : null;
-                    }
-                }
-            }
-
-            // 基本状态
-            if (savedData.rules) gs.setRules(savedData.rules);
-            gs.gamePhase = savedData.gamePhase || 'playing';
-            gs.currentPlayer = savedData.currentPlayer || 0;
-            gs.turn = savedData.turn || 1;
-            gs.winner = savedData.winner === undefined ? null : savedData.winner;
-            gs.isDraw = !!savedData.isDraw;
-            gs.ranking = savedData.ranking || null;
-            gs.eliminationOrder = savedData.eliminationOrder || [];
-            gs.eliminationLog = savedData.eliminationLog || [];
-            gs.outOfPlay = savedData.outOfPlay || [];
-
-            // 走子历史（还原为内存中的“富对象”）
-            if (Array.isArray(savedData.moves)) {
-                gs.moveHistory = savedData.moves.map(a => ({
-                    player: a[0], piece: a[1],
-                    from: { x: a[2], y: a[3] }, to: { x: a[4], y: a[5] },
-                    captured: a[6] >= 0 ? { player: a[6], type: a[7] } : null
-                }));
-            } else {
-                gs.moveHistory = (savedData.moveHistory || []).map(mv => ({
-                    player: mv.player, piece: mv.piece,
-                    from: { x: mv.from.x, y: mv.from.y }, to: { x: mv.to.x, y: mv.to.y },
-                    captured: mv.captured || null
-                }));
-            }
-            gs.undoLog = Array.isArray(savedData.undos) ? savedData.undos.map(a => ({
-                player: a[0], piece: a[1],
-                from: { x: a[2], y: a[3] }, to: { x: a[4], y: a[5] },
-                atMove: a[6]
-            })) : [];
-
-            // 棋子计数：按棋盘重算（存档不再冗余保存）
-            gs.pieceCounts = { 0: 0, 1: 0, 2: 0, 3: 0 };
-            for (let x = 0; x < Config.BOARD_SIZE; x++) {
-                for (let y = 0; y < Config.BOARD_SIZE; y++) {
-                    if (gs.board[x][y]) gs.pieceCounts[gs.board[x][y].player]++;
-                }
-            }
-
-            gs.selectedPiece = null;
-            gs.possibleMoves = [];
-            gameEngine.isGameActive = gs.gamePhase === 'playing';
-            gameEngine.gameStartTime = savedData.gameStartTime || Date.now();
-
-            gameEngine.updateUI();
-            if (gameEngine.boardRenderer) gameEngine.boardRenderer.reset();
-            if (gameEngine.updateMoveHistory) gameEngine.updateMoveHistory();
+            gameEngine.loadState(savedData.game, savedData.startedAt);
             return true;
         } catch (error) {
             console.error('Failed to restore game state:', error);

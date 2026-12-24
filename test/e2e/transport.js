@@ -1,15 +1,15 @@
 /**
- * E2E 专用“假 Trystero”（仅在 test/e2e 生成的测试页面里加载，不进生产）。
+ * E2E 专用“假 Trystero”（测试驱动拦截联机库请求后返回本文件，不进生产）。
  *
  * 目的：让多个**真实浏览器标签页/上下文**在**离线**情况下互相连通，从而可以在真
  * DOM/真事件环境下跑联机流程，而不依赖公共中继与真实网络。
  *
  * 消息不走页面之间直连，而是交给 CDP 驱动（test/e2e/run.js）中转：
  *   页面 → __cdpSend(binding) → 驱动 → 其它页面 window.__t.*
- * 每个页面用 URL 上的 ?_peer=xxx 作为自己的身份（等价于 Trystero 的 selfId）。
+ * 每次页面加载生成一个新的 selfId（与真实 Trystero 一致）。
  */
-(function () {
-  const selfId = (new URLSearchParams(location.search).get('_peer')) || 'peer?';
+var Trystero = Object.assign({}, Trystero, (function () {
+  const selfId = 'peer-' + Math.random().toString(36).slice(2, 10);
   const rooms = {};
 
   function send(m) { try { window.__cdpSend(JSON.stringify(m)); } catch (e) { /* 驱动未接上 */ } }
@@ -19,7 +19,8 @@
     rooms[roomId] = r;
     const room = {
       selfId,
-      getPeers() { const o = {}; r.peers.forEach(id => { o[id] = true; }); return o; },
+      // 模拟传输没有 DTLS 证书，指纹为空
+      getPeers() { const o = {}; r.peers.forEach(id => { o[id] = {}; }); return o; },
       makeAction(name) {
         const act = {
           onMessage: null,
@@ -33,7 +34,7 @@
       leave() { send({ t: 'leave', roomId }); r.peers.clear(); return Promise.resolve(); }
     };
     r.room = room;
-    send({ t: 'join', roomId });
+    send({ t: 'join', roomId, peer: selfId });
     return room;
   }
 
@@ -48,5 +49,5 @@
     }
   };
 
-  window.Trystero = { selfId, joinRoom: (config, roomId) => makeRoom(roomId) };
-})();
+  return { selfId, joinRoom: (config, roomId) => makeRoom(roomId) };
+})());

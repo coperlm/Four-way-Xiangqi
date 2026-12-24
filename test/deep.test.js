@@ -21,6 +21,15 @@ global.GameState = GameState;
 const PieceManager = require(path.join(ROOT, 'js/board/PieceManager.js'));
 const RuleValidator = require(path.join(ROOT, 'js/game/RuleValidator.js'));
 
+// 固定种子：失败可复现。SEED=xxx 可换一组对局。
+const SEED = Number(process.env.SEED) || 20261224;
+let rngState = SEED;
+const random = () => {
+  rngState = (rngState + 0x6D2B79F5) | 0;
+  let v = Math.imul(rngState ^ (rngState >>> 15), 1 | rngState);
+  v = (v + Math.imul(v ^ (v >>> 7), 61 | v)) ^ v;
+  return ((v ^ (v >>> 14)) >>> 0) / 4294967296;
+};
 let pass = 0, fail = 0; const failures = [];
 function t(name, cond, extra) { if (cond) pass++; else { fail++; if (failures.length < 25) failures.push(name + (extra ? '  -> ' + extra : '')); } }
 function makeGame(rules) {
@@ -28,8 +37,6 @@ function makeGame(rules) {
   if (rules) gs.setRules(rules);
   const pm = new PieceManager(gs);
   const rv = new RuleValidator(gs, pm);
-  gs.ruleValidator = rv;
-  pm.ruleValidator = rv;
   return { gs, pm, rv };
 }
 const OPP = { up: 'down', down: 'up', left: 'right', right: 'left' };
@@ -85,7 +92,7 @@ for (let g = 0; g < 40; g++) {
     }
     t('当前玩家始终有将', gs.hasKing(p), `game ${g} ply ${ply}`);
     if (!all.length) break; // 无棋可走
-    const chosen = all[Math.floor(Math.random() * all.length)];
+    const chosen = all[Math.floor(random() * all.length)];
     // 记录走前 hash（用于 undo 校验）
     const beforeHash = boardHash(gs);
     // 走子合法性：目标不能是己方/队友(无友伤)/越界
@@ -136,8 +143,8 @@ for (let i = 0; i < 300; i++) {
   const { gs, rv } = makeGame();
   // 随机撒一些非将棋子
   for (let n = 0; n < 12; n++) {
-    const x = Math.floor(Math.random() * 10), y = Math.floor(Math.random() * 10);
-    const type = ['rook', 'cannon', 'pawn', 'horse'][Math.floor(Math.random() * 4)];
+    const x = Math.floor(random() * 10), y = Math.floor(random() * 10);
+    const type = ['rook', 'cannon', 'pawn', 'horse'][Math.floor(random() * 4)];
     if (!gs.getPiece(x, y)) gs.board[x][y] = new ChessPiece(type, n % 4, x, y, 'up');
   }
   for (let fx = 0; fx < 10; fx++) for (let fy = 0; fy < 10; fy++) {
@@ -186,7 +193,7 @@ let diffChecks = 0;
 for (let i = 0; i < 150; i++) {
   const { gs, rv } = makeGame();
   for (let n = 0; n < 15; n++) {
-    const x = Math.floor(Math.random() * 10), y = Math.floor(Math.random() * 10);
+    const x = Math.floor(random() * 10), y = Math.floor(random() * 10);
     const type = ['horse', 'elephant', 'advisor', 'king', 'pawn'][n % 5];
     const player = n % 4;
     const facing = ['up', 'down', 'left', 'right'][n % 4];
@@ -280,6 +287,8 @@ for (let i = 0; i < 150; i++) {
 }
 
 // ============ 4. 回放导出/导入往返一致 ============
+global.Notation = require(path.join(ROOT, 'js/ui/Notation.js'));
+global.sha256Hex = require(path.join(ROOT, 'js/utils/sha256.js'));
 const Replay = require(path.join(ROOT, 'js/game/Replay.js'));
 let replayChecks = 0;
 for (let g = 0; g < 10; g++) {
@@ -288,7 +297,7 @@ for (let g = 0; g < 10; g++) {
     const p = gs.currentPlayer; const all = [];
     for (let x = 0; x < 10; x++) for (let y = 0; y < 10; y++) { const pc = gs.board[x][y]; if (pc && pc.player === p) for (const mv of rv.getValidMoves(x, y)) all.push({ x, y, mv }); }
     if (!all.length) break;
-    const c = all[Math.floor(Math.random() * all.length)];
+    const c = all[Math.floor(random() * all.length)];
     gs.movePiece(c.x, c.y, c.mv.x, c.mv.y);
     if (gs.checkGameEnd()) break;
   }
@@ -301,8 +310,8 @@ for (let g = 0; g < 10; g++) {
   (gs.eliminationLog || []).forEach(e => lines.push(`淘汰 ${Config.PLAYER_COLORS[e.player].name} ${e.atMove}`));
   const text = lines.join('\n');
   const live = new GameState();
-  const br = { gameState: live, boardElement: { style: {} }, clearSelection() {}, renderPieces() {} };
-  const rp = new Replay({ gameState: live, boardRenderer: br });
+  const br = { gameState: live, setEnabled() {}, cancelPremove() {}, renderPieces() {} };
+  const rp = new Replay({ gameState: live, boardRenderer: br, updateUI() {}, updateMoveHistory() {} });
   const data = rp.parse(text);
   rp.enter(data); rp.goto(rp.moves.length);
   // 比对最终棋盘
@@ -330,19 +339,9 @@ for (let g = 0; g < 10; g++) {
         if (pc && pc.player === p) for (const mv of rv.getValidMoves(x, y)) all.push({ x, y, mv });
       }
       if (!all.length) { stalls++; break; }   // 结算后不该出现“当前方无棋可走”
-      const c = all[Math.floor(Math.random() * all.length)];
+      const c = all[Math.floor(random() * all.length)];
       gs.movePiece(c.x, c.y, c.mv.x, c.mv.y); plies2++;
-      // 复刻引擎的结算：先清“无将残子”，再 computeKnockouts(困毙) -> eliminate -> checkGameEnd -> nextPlayer
-      let guard = 0;
-      while (gs.gamePhase === 'playing' && guard++ < 8) {
-        for (let q = 0; q < 4; q++) if (!gs.hasKing(q) && !gs.eliminationOrder.includes(q)) gs.eliminatePlayer(q);
-        if (gs.checkGameEnd()) break;
-        const kn = gs.computeKnockouts(rv);
-        if (!kn.length) break;
-        kn.forEach(k => gs.eliminatePlayer(k.player));
-        if (gs.checkGameEnd()) break;
-        if (!gs.hasKing(gs.currentPlayer)) gs.nextPlayer();
-      }
+      gs.settle();
     }
   }
   t('结算后不再出现“当前方无棋可走但未结束”', stalls === 0, 'stalls=' + stalls);
@@ -351,6 +350,6 @@ for (let g = 0; g < 10; g++) {
 
 // ============ 汇总 ============
 console.log(`\n深度测试: ${pass} 通过, ${fail} 失败`);
-console.log(`覆盖：${games} 局 / ${totalPlies} 手；走完的对局 ${finishedGames}；兵卒校验 ${pawnChecks}；被将军次数 ${mateChecks}；车/炮路径 ${pathChecks}；马/象/士/将/兵 差分 ${diffChecks}；回放往返 ${replayChecks}`);
+console.log(`种子 ${SEED}；覆盖：${games} 局 / ${totalPlies} 手；走完的对局 ${finishedGames}；兵卒校验 ${pawnChecks}；被将军次数 ${mateChecks}；车/炮路径 ${pathChecks}；马/象/士/将/兵 差分 ${diffChecks}；回放往返 ${replayChecks}`);
 if (fail) { console.log('\n失败样例:'); failures.forEach(f => console.log('  ✗ ' + f)); process.exit(1); }
 console.log('✅ 全部通过');

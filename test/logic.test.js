@@ -38,8 +38,6 @@ function makeGame() {
   const gs = new GameState();
   const pm = new PieceManager(gs);
   const rv = new RuleValidator(gs, pm);
-  gs.ruleValidator = rv;
-  pm.ruleValidator = rv;
   return { gs, pm, rv };
 }
 function emptyBoard(gs) {
@@ -155,7 +153,10 @@ t('全部兵/卒均可后退走法总数为 0', backwardTotal === 0, 'count=' + 
   t('构造：黑确实被将军', pm.isInCheck(3) === true);
   t('被将军时允许走无关棋子（新规则）', rv.isValidMove(3, 1, 4, 1) === true);
   t('该走法走完仍被将军 => 触发弹窗条件', rv.wouldBeInCheckAfterMove(3, 1, 4, 1, 3) === true);
-  t('被将军但仍有子可走 => 不算困毙、不被出局', !gs.computeKnockouts(rv).some(k => k.player === 3));
+  gs.outOfPlay = [1, 2];   // 本局面只摆红、黑两方
+  const settled = gs.settle();
+  t('被将军但仍有子可走 => 不算困毙、不被出局', !gs.eliminationOrder.includes(3) && gs.gamePhase === 'playing');
+  t('结算报告“将军”事件', settled.some(e => e.type === 'check' && e.player === 3), JSON.stringify(settled));
 }
 // 4b. 能解将的走法：不触发弹窗（wouldBeInCheckAfterMove=false）
 {
@@ -178,13 +179,14 @@ t('全部兵/卒均可后退走法总数为 0', backwardTotal === 0, 'count=' + 
   put(gs, 'advisor', 3, 1, 2);
   put(gs, 'king', 0, 0, 9);      // 红帅（x=0 列被 (0,1) 的士挡住，不将军）
   gs.currentPlayer = 3; gs.gamePhase = 'playing';
+  gs.outOfPlay = [1, 2];
   t('困毙局面：黑未被将军', pm.isInCheck(3) === false);
-  const k = gs.computeKnockouts(rv);
-  t('困毙 => 结算原因为 stalemate', k.length === 1 && k[0].player === 3 && k[0].reason === 'stalemate', JSON.stringify(k));
   gs.currentPlayer = 0;
-  t('非当前方被困：不算出局（留到其回合再判）', gs.currentPlayerStuck(rv) === false);
+  t('非当前方被困：不算出局（留到其回合再判）', gs.settle().length === 0 && !gs.eliminationOrder.includes(3));
   gs.currentPlayer = 3;
-  t('轮到该方且无子可动：判定为困毙', gs.currentPlayerStuck(rv) === true);
+  t('轮到该方时确实无子可动', gs.hasLegalMove(3) === false);
+  const events = gs.settle();
+  t('困毙 => 结算原因为 stalemate', events.some(e => e.type === 'knockout' && e.player === 3 && e.reason === 'stalemate'), JSON.stringify(events));
 }
 // 4d. 将/帅被“直接吃掉”：该玩家须彻底出局、残子清空
 //     （否则会出现“无将却有残子在场”的不一致状态）
