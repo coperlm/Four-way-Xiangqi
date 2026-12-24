@@ -232,24 +232,25 @@ class RuleValidator {
     }
     
     /**
-     * 查询“走这步之后本方是否会被将军”（供界面弹窗二次确认用，不再用于合法性拦截）
+     * 查询“走这步之后本方是否会被将军”（供界面弹窗二次确认用，不再用于合法性拦截）。
+     * 吃将按真实结算推演：对局随之结束则无所谓将军；否则该方棋子全部离场，可能反而露出本方的将。
      */
     wouldBeInCheckAfterMove(fromX, fromY, toX, toY, player) {
-        // 模拟移动
-        const piece = this.gameState.getPiece(fromX, fromY);
-        const targetPiece = this.gameState.getPiece(toX, toY);
-        
-        // 执行临时移动
-        this.gameState.removePiece(fromX, fromY);
-        this.gameState.setPiece(toX, toY, piece);
-        
-        // 检查是否被将军
+        const gs = this.gameState;
+        const piece = gs.getPiece(fromX, fromY);
+        const target = gs.getPiece(toX, toY);
+        const takesKing = !!target && target.type === Config.PIECE_TYPES.KING;
+        if (takesKing && gs.endsWithout(target.player)) return false;
+
+        // 在棋盘副本上推演
+        const board = gs.board;
+        gs.board = board.map(column => column.map(p => (takesKing && p && p.player === target.player ? null : p)));
+        gs.removePiece(fromX, fromY);
+        gs.setPiece(toX, toY, piece);
         const inCheck = this.pieceManager.isInCheck(player);
-        
-        // 恢复棋盘状态
-        this.gameState.setPiece(fromX, fromY, piece);
-        this.gameState.setPiece(toX, toY, targetPiece);
-        
+
+        gs.board = board;
+        gs.setPiece(fromX, fromY, piece);   // 棋子自带的坐标也要还原
         return inCheck;
     }
     

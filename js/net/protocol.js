@@ -22,7 +22,7 @@ const Protocol = (() => {
     const MAX_NAME = 12;
     const MAX_CHAT = 100;
     const MAX_NOTICE = 120;
-    const MAX_RECEIVE_BYTES = 512 * 1024;
+    const MAX_RECEIVE_BYTES = 4 * 1024 * 1024;   // 要装得下 GameState.load 允许的最长对局（10 万手约 3.2 MB）
 
     const obj = d => !!d && typeof d === 'object' && !Array.isArray(d);
     const uint = n => Number.isSafeInteger(n) && n >= 0;

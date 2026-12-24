@@ -599,13 +599,15 @@ run('联机混沌测试', async () => {
     const watcher = client('yield-watcher');
     watcher.session.join(host.session.roomId);
     await settle();
-    guests.forEach(g => net.__cut(host.session.selfId, g.session.selfId));
+    // 房主始终连着一名在座玩家，局面没断过：回来的接任者应让位给他
+    [blue, green].forEach(g => net.__cut(host.session.selfId, g.session.selfId));
     await settle();
     await advance(FAILOVER + 500);
     await settle(20);
-    t('断开侧选出临时房主', blue.session.isHost);
+    t('断开侧选出临时房主', blue.session.isHost && green.session.hostId === blue.session.selfId);
     net.__heal(host.session.selfId, blue.session.selfId);
     await settle(30);
+    net.__cut(host.session.selfId, black.session.selfId);
     await advance(FAILOVER + STEP + 500);
     await settle(30);
     t('仍连不上原房主的一侧另选房主', !blue.session.isHost && green.session.isHost, hostsOf(all).map(c => c.name).join());

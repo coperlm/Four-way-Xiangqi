@@ -709,6 +709,8 @@ html[data-theme="dark"] .chess-cell.premove-from, html[data-theme="dark"] .chess
   border:1px solid rgba(138,90,43,.18); border-radius:.5rem; box-shadow:0 10px 15px -3px rgb(0 0 0 / .3); z-index:1100; }
 .replay-bar .online-btn{ flex:none; width:auto; margin-top:0; }
 .replay-bar #replayStatus{ margin:0; }
+/* 控制条浮在页面底部：给页面留出同样的高度，走法列表最后几行才滚得出来 */
+body:has(.replay-bar:not(.hidden)) main{ padding-bottom:calc(env(safe-area-inset-bottom,0px) + 7.5rem); }
 @media (max-width:520px){
   .replay-bar{ width:calc(100% - 16px); flex-wrap:wrap; justify-content:center; gap:.3rem; padding:.4rem .5rem; }
   .replay-bar #replayStatus{ flex-basis:100%; order:-1; text-align:center; }

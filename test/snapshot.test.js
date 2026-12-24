@@ -29,6 +29,13 @@ run('联机快照测试', async () => {
   t('长局快照远小于接收上限', full < S.Protocol.MAX_RECEIVE_BYTES / 4, full);
   t('各端局面与历史一致', all.every(c => sig(c) === sig(host)));
 
+  // 能读回的最长对局也要发得出去，否则重连的人永远收不到棋盘
+  const longest = host.session._snapshot();
+  const widest = longest.game.moves.reduce((x, m) => (JSON.stringify(m).length > JSON.stringify(x).length ? m : x));
+  longest.game.moves = Array.from({ length: 100000 }, (_, i) => [...widest.slice(0, 6), i + 1, ...widest.slice(7)]);
+  const bytes = Buffer.byteLength(JSON.stringify(longest));
+  t('允许的最长对局不超过接收上限', bytes < S.Protocol.MAX_RECEIVE_BYTES, bytes);
+
   // 中途加入者靠定向快照补齐
   const before = net.log.length;
   const late = client('late');

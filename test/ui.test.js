@@ -42,6 +42,7 @@ function page(...extra) {
     el('confirmModalText');
     el('confirmModalOk');
     el('confirmModalCancel');
+    el('setupModal', 'modal-overlay hidden');
     el('messageToast', 'bg-blue-500');
     el('messageText');
 
@@ -160,8 +161,8 @@ function savedGamePrompt() {
     };
     p.ctx.persistence = persistence;
     // 真实的 GameInterface 绑定键盘事件（ESC 走它的处理器）
-    p.run('new GameInterface({})');
-    p.run('ChessGameApp.prototype.checkAutoSavedGame.call({ gameEngine: { persistence } })');
+    p.run('var gameInterface = new GameInterface({})');
+    p.run('ChessGameApp.prototype.checkAutoSavedGame.call({ gameEngine: { persistence }, gameInterface })');
     assert.ok(!p.els.confirmModal.classList.contains('hidden'));
     return { ...p, calls };
 }
@@ -189,11 +190,13 @@ test('存档提示：点“取消”才删除，点“确定”恢复', async ()
     p.els.confirmModalCancel.emit('click');
     await settle();
     assert.deepStrictEqual(p.calls, { cleared: 1, restored: 0 });
+    assert.ok(!p.els.setupModal.classList.contains('hidden'), '没有恢复对局：仍停在设置窗口');
 
     p = savedGamePrompt();
     p.els.confirmModalOk.emit('click');
     await settle();
     assert.deepStrictEqual(p.calls, { cleared: 0, restored: 1 });
+    assert.ok(p.els.setupModal.classList.contains('hidden'), '恢复后设置窗口不能挡着棋盘');
 });
 
 // ---------- Service Worker ----------

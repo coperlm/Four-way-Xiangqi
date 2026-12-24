@@ -39,9 +39,18 @@ class GameStatePersistence {
         }
     }
 
-    /** 升级前一版本留下的存档（未记录每手回合号与被吃兵的朝向） */
+    /** 升级前一版本留下的存档（未记录每手回合号与被吃兵的朝向；朝向从开局沿走子记录推出来） */
     _fromV3(d) {
         const moves = d.moves || [];
+        const facing = new Map();
+        for (const pos of Object.values(Config.INITIAL_POSITIONS).flat()) facing.set(`${pos.x},${pos.y}`, pos.facing || 0);
+        const captured = moves.map(([, , fx, fy, tx, ty, player]) => {
+            const from = `${fx},${fy}`, to = `${tx},${ty}`;
+            const lost = player >= 0 ? facing.get(to) || 0 : 0;
+            facing.set(to, facing.get(from) || 0);
+            facing.delete(from);
+            return lost;
+        });
         return {
             v: 4,
             timestamp: d.timestamp,
@@ -55,7 +64,7 @@ class GameStatePersistence {
                 out: d.outOfPlay || [],
                 pieces: d.pieces || [],
                 moves: moves.map((m, i) => [m[0], m[1], m[2], m[3], m[4], m[5],
-                    Math.max(1, d.turn - (moves.length - i)), m[6], m[6] >= 0 ? m[7] : 0, 0]),
+                    Math.max(1, d.turn - (moves.length - i)), m[6], m[6] >= 0 ? m[7] : 0, captured[i]]),
                 undos: d.undos || []
             }
         };

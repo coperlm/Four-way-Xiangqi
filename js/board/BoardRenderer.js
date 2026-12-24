@@ -700,16 +700,20 @@ class BoardRenderer {
 
     /** 轮到自己时执行预备走子（GameEngine 在结算完成后异步调用） */
     tryExecutePremove() {
-        if (!this.premove || !this.premove.to) return;
+        if (!this.premove) return;
         if (!this._premoveEnabled() || this.gameState.gamePhase !== 'playing') { this.cancelPremove(); return; }
         if (!this.isMyTurn()) return;
-        const [fx, fy] = this.premove.from;
-        const [tx, ty] = this.premove.to;
+        const { from: [fx, fy], to } = this.premove;
+        this.cancelPremove();
+        if (!to) {   // 只选了棋子、还没选目标：转成普通选中，接着点目标即可
+            if (this.gameState.selectPiece(fx, fy)) this.refreshMarks();
+            return;
+        }
+        const [tx, ty] = to;
         const piece = this.gameState.getPiece(fx, fy);
         const okMove = !!piece && this.engine.session.myColors.includes(piece.player)
             && this.ruleValidator.isValidMove(fx, fy, tx, ty);
         const selfCheck = okMove && this.ruleValidator.wouldBeInCheckAfterMove(fx, fy, tx, ty, piece.player);
-        this.cancelPremove();
         if (!okMove || selfCheck) {
             Utils.showMessage(selfCheck ? '预备走子会让你被将军，已取消' : '预备走子已失效', 'warning');
             return;

@@ -77,7 +77,8 @@ server.js                  # 局域网静态服务器（可选）
 tools/runtime-assets.js    # 运行时资源清单（服务器与暂存脚本共用）
 tools/stage-site.js        # 生成 .site/（Pages 只发布运行需要的文件 + 引用完整性校验）
 tools/inject-ice.js        # 构建时把 TURN 凭据写成 js/utils/ice-secrets.js
-tools/build-vendor.js      # 重建 vendor/trystero.nostr.iife.js（版本已锁定）
+tools/build-vendor.js      # 重建 vendor/trystero.nostr.iife.js（版本已锁定，含时钟校正补丁）
+tools/check-relays.js      # 检查联机信令中继是否可用
 test/                      # Node 测试 + test/e2e/ 真浏览器多端测试
 .github/workflows/         # PR 检查、Pages 部署、打标签发版
 ```
@@ -104,9 +105,14 @@ npm run serve          # 本地服务器 http://localhost:8080
 npm test               # Node 测试
 npm run e2e            # 真浏览器多端测试（需要 Chromium，可用 CHROME=/path/to/chrome 指定）
 npm run e2e:p2p        # 同上，但走真实联机库 + WebRTC（信令用本机测试中继，不连公网）
+npm run check:relays   # 检查联机用的公共中继是否还能转发（会连公网）
 ```
 
 `serve` 也能让同一局域网的手机访问，但 `http://` 的局域网地址不是安全上下文，**那样打开时无法联机**（需要 HTTPS 或 `localhost`）。
+
+### 联机信令中继
+
+玩家通过公共 nostr 中继互相找到对方，列表在 `js/utils/Config.js` 的 `RELAYS`。公共中继会陆续停运，联机变慢或找不到房主时先跑 `npm run check:relays`；候选中继可以直接跟在后面测试：`npm run check:relays -- wss://…`。替换时保留几个旧的，新旧页面才能互通。
 
 ### TURN 中继凭据（可选）
 

@@ -4,6 +4,7 @@
  */
 const S = require('./_sim');
 const { client, table, leaveAll, reload, kill, advance, settle, t, run, sig, setup, quietMove, legalMoves, net, store, Protocol } = S;
+const { ONLINE_FAILOVER_MS, ONLINE_FAILOVER_STEP_MS, OFFLINE_SKIP_MS } = S.OnlineSession;
 
 const confirms = [];
 Utils.confirmModal = msg => { confirms.push(msg); return Promise.resolve(true); };
@@ -431,6 +432,207 @@ run('联机协议测试', async () => {
     await settle();
     t('下一条动作触发重同步追平', sig(peer) === sig(host) && peer.gs.moveHistory.length === 1);
     net.drop = null;
+    await leaveAll(all);
+  }
+
+  // ===== 只剩观战者连着的房主：对手们接任后再连上，不回滚进度 =====
+  {
+    const { code, host, guests: [a, b], all } = await table(3, { settings: { mode: 'ffa' } });
+    for (let i = 0; i < 3; i++) await play(all);
+    const watcher = client('cutoff-watcher');
+    watcher.session.join(code);
+    await settle(20);
+    for (const g of [a, b]) net.__cut(host.session.selfId, g.session.selfId);
+    await advance(ONLINE_FAILOVER_MS + 100);
+    t('房主与对手断开后由在座玩家接任', a.session.isHost && b.session.hostId === a.session.selfId);
+    while (a.gs.moveHistory.length < 6) {
+      if (mover([a, b])) await play([a, b]); else await advance(OFFLINE_SKIP_MS + 100);
+    }
+    for (const g of [a, b]) net.__heal(host.session.selfId, g.session.selfId);
+    await settle(40);
+    t('重新连上后保留接任期间的进度', [...all, watcher].every(c => c.gs.moveHistory.length === 6),
+      [...all, watcher].map(c => c.gs.moveHistory.length).join());
+    t('仍只有一个房主', [...all, watcher].filter(c => c.session.isHost).length === 1);
+    await leaveAll([...all, watcher]);
+  }
+
+  // ===== 刷新后还没收到局面的玩家不接任，否则空棋盘会覆盖所有人 =====
+  {
+    const { host, guests, all } = await table(3, { settings: { mode: 'ffa' } });
+    for (let i = 0; i < 6; i++) await play(all);
+    const next = guests[1];
+    let target = null;
+    net.drop = m => m.name === 'state' && m.to === target;
+    const blank = reload(guests[0]);
+    target = blank.session.selfId;
+    await settle(20);
+    kill(host);
+    net.drop = null;
+    await advance(ONLINE_FAILOVER_MS + ONLINE_FAILOVER_STEP_MS + 100);
+    await settle(20);
+    t('由有局面的下一位接任', next.session.isHost && !blank.session.isHost);
+    t('进度保留并补给没收到的人', next.gs.moveHistory.length === 6 && sig(blank) === sig(next), next.gs.moveHistory.length);
+    await leaveAll([next, blank]);
+  }
+
+  // ===== 快照在路上时又走了几手：收到后发现落后，自动再要一份 =====
+  {
+    const { all } = await table(4);
+    await play(all);
+    const i = all.findIndex(c => c.session.myColors.includes(3));
+    const held = [];
+    let target = null;
+    net.drop = m => m.name === 'state' && m.to === target && !!held.push(m);
+    const late = all[i] = reload(all[i]);
+    target = late.session.selfId;
+    await settle(20);
+    await play(all);
+    await play(all);
+    net.drop = null;
+    for (const m of held) net.entry(target).actions.get('state').onMessage(m.data, { peerId: m.from });
+    await settle(20);
+    t('被动作超过的快照不会让画面停在旧回合', late.gs.moveHistory.length === 3 && synced(all), late.gs.moveHistory.length);
+    await leaveAll(all);
+  }
+
+  // ===== 接任→让位→再接任，任期号重复：上一次的动作序号不作数，不会反复要快照 =====
+  {
+    const { host, guests: [a, b, c], all } = await table(4, { settings: { mode: 'ffa' } });
+    for (const g of [a, b]) net.__cut(host.session.selfId, g.session.selfId);
+    await advance(ONLINE_FAILOVER_MS + 100);
+    await advance(OFFLINE_SKIP_MS + 100);
+    await play([a, b]);
+    t('前提：接任者发过动作', a.session.isHost && a.session.seq >= 2, a.session.seq);
+    for (const g of [a, b]) net.__heal(host.session.selfId, g.session.selfId);
+    await settle(40);
+    t('前提：让回原房主', host.session.isHost && !a.session.isHost && synced(all));
+    kill(host);
+    await advance(ONLINE_FAILOVER_MS + 100);
+    const mark = net.log.length;
+    await advance(2000);
+    const snapshots = net.log.slice(mark).filter(m => m.name === 'state').length;
+    t('再次接任后不反复要快照', a.session.isHost && snapshots < 5 && synced([a, b, c]), snapshots);
+    await leaveAll([a, b, c]);
+  }
+
+  // ===== 轮到的玩家掉线期间停表，回来后接着走 =====
+  {
+    const { host, guests, all } = await table(2);
+    await play(all);
+    await advance(10000);
+    kill(guests[0]);
+    await advance(70000);
+    const back = client(guests[0].name);
+    back.session.resumeIfAny();
+    await settle(20);
+    const used = [host, back].map(c => c.engine.turnElapsed());
+    t('掉线的时间不计入本回合', back.session.myColors.includes(back.gs.currentPlayer) && used.every(ms => ms >= 10000 && ms < 11000), used.join());
+    await advance(5000);
+    t('回来后继续计时', [host, back].every(c => c.engine.turnElapsed() >= 15000));
+    await leaveAll([host, back]);
+  }
+
+  // ===== 越权：客户端自己会拦，房主也必须拦（对方可能改过代码） =====
+  {
+    const { code, host, guests, all } = await table(4, { settings: { mode: 'ffa' } });
+    const intentTo = async (to, from, data) => { from.session.actIntent.send(data, { target: to.session.selfId }); await settle(); };
+    const intent = (from, data) => intentTo(host, from, data);
+    let before = sig(host);
+    await intent(guests[0], { kind: 'move', from: [0, 6], to: [0, 5] });
+    t('轮到别人时替他走子被拒', sig(host) === before);
+
+    await play(all);
+    const watcher = client('intent-watcher');
+    watcher.session.join(code);
+    await settle(20);
+    before = sig(host);
+    for (const kind of ['undo', 'resign', 'draw-offer']) await intent(watcher, { kind });
+    t('观战者的悔棋/认输/求和被拒', watcher.session.myColors.length === 0 && sig(host) === before && !host.session.offer);
+
+    const messages = [];
+    const original = Utils.showMessage;
+    Utils.showMessage = text => messages.push(text);
+    guests[0].session.startMatch();
+    Utils.showMessage = original;
+    t('非房主开局被拦并说明原因', messages.includes('只有房主能开新局') && sig(host) === before, messages.join());
+
+    // 出局之后：悔棋说明原因，按钮禁用
+    const out = all.find(c => c.session.myColors.includes(3));
+    out.session.requestResign();
+    await settle();
+    before = sig(host);
+    for (const c of [host, all.find(x => x !== host && x !== out)]) {
+      c.statuses.length = 0;
+      c.session.requestUndo();
+      await settle();
+      t('不能悔过出局时说明原因', c.statuses.some(s => /不能悔过出局/.test(s)) && sig(host) === before, c.statuses.join());
+    }
+    const buttons = { undoBtn: {}, surrenderBtn: {}, drawBtn: {} };
+    const lookup = document.getElementById;
+    const enabled = c => {
+      document.getElementById = id => buttons[id] || null;
+      c.engine.updateButtons();
+      document.getElementById = lookup;
+      return Object.values(buttons).filter(b => !b.disabled).length;
+    };
+    // 两人同时悔最后一手：后到的那次说明没有棋可悔，而不是“不能悔过出局”
+    {
+      const pair = await table(2);
+      await play(pair.all);
+      const guest = pair.guests[0];
+      guest.statuses.length = 0;
+      await intentTo(pair.host, guest, { kind: 'undo' });
+      await intentTo(pair.host, guest, { kind: 'undo' });
+      t('没有棋可悔时说明原因', pair.host.gs.moveHistory.length === 0 && guest.statuses.some(s => /没有可悔棋的步数/.test(s)), guest.statuses.join());
+      await leaveAll(pair.all);
+    }
+    t('只有在场玩家能点悔棋/认输/求和', enabled(host) === 3 && enabled(out) === 0 && enabled(watcher) === 0,
+      [host, out, watcher].map(enabled).join());
+    await leaveAll([...all, watcher]);
+  }
+
+  // ===== 时钟校正：每次进房都重新取，取不到就不沿用旧的偏移 =====
+  {
+    const c = client('clock');
+    const realFetch = global.fetch;
+    const offsets = [];
+    net.setClockOffset = ms => offsets.push(ms);
+    global.fetch = async () => ({ headers: { get: () => new Date(Date.now() + 600000).toUTCString() } });
+    c.session.create();
+    await settle();
+    const hinted = c.session._clockHint();
+    global.fetch = async () => { throw new TypeError('offline'); };
+    c.session.create();
+    await settle();
+    global.fetch = realFetch;
+    delete net.setClockOffset;
+    t('按服务器时间校正', Math.abs(offsets[0] - 600000) <= 1500 && hinted === '', offsets.join());
+    t('取不到时间时退回本机时间并提示', offsets.length === 2 && offsets[1] === 0 && /设备时间/.test(c.session._clockHint()), offsets.join());
+    await leaveAll([c]);
+  }
+
+  // ===== 预备走子：只选了棋子就轮到自己 → 转成普通选中；会送将 → 取消 =====
+  {
+    const { host, guests, all } = await table(4);
+    const green = guests.find(c => c.session.myColors.includes(2));
+    const board = green.engine.boardRenderer;
+    board.activateCell(9, 6);
+    await play(all);
+    t('只选了棋子的预备走子转成选中', !board.premove && !!green.gs.selectedPiece && green.gs.selectedPiece.y === 6, JSON.stringify(board.premove));
+
+    setup(host.gs, [
+      ['king', 0, 0, 9], ['pawn', 0, 0, 6, 'up'], ['rook', 0, 9, 2], ['king', 1, 8, 0],
+      ['rook', 2, 9, 5], ['king', 2, 9, 9], ['king', 3, 0, 0]
+    ], 0);
+    host.session._sendState();
+    await settle();
+    const moves = host.gs.moveHistory.length;
+    board.activateCell(9, 5);
+    board.activateCell(5, 5);
+    t('前提：预备走子已记下', !!board.premove && !!board.premove.to);
+    host.engine.requestMove(0, 6, 0, 5);
+    await settle();
+    t('会让自己被将军的预备走子取消', !board.premove && host.gs.moveHistory.length === moves + 1 && !!host.gs.getPiece(9, 5));
     await leaveAll(all);
   }
 });

@@ -256,6 +256,7 @@ class ChessGameApp {
                     persistence.clearSavedState();
                 } else if (choice && this.gameEngine) {
                     if (persistence.restoreGameState(this.gameEngine, savedData)) {
+                        this.gameInterface.resumeLocal();
                         Utils.showMessage('已恢复上次对局', 'success');
                     } else {
                         Utils.showMessage('无法恢复上次对局', 'error');

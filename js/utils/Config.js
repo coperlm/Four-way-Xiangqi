@@ -26,9 +26,22 @@ class Config {
     // 回放签名用盐（写死在源码里：只防普通修改，不防专业攻击）
     static SIGN_SALT = 'chess4p::2026::lin';
 
-    // 联机信令：Trystero nostr 策略的“公共中继冗余条数”。
-    // 内置中继列表有 29 条、默认只用前 5 条；多连几条可提高“至少一条可达”的概率（信令被墙/宕时的兜底）。
-    static RELAY_REDUNDANCY = 10;
+    // 联机信令用的公共 nostr 中继（双方至少要有一个都连得上）。联机库自带的列表有近一半已停运或拒收，
+    // 所以自选。公共中继会陆续失效：用 `npm run check:relays` 复查，替换时保留几个旧的，新旧页面才能互通。
+    static RELAYS = [
+        'wss://relay.agentry.com',
+        'wss://relay.nostrmap.net',
+        'wss://relay.piazza.today',
+        'wss://relay.routstr.com',
+        'wss://testr.nymble.world',
+        'wss://nos.lol',
+        'wss://nostr.sathoarder.com',
+        'wss://nostrelay.circum.space',
+        'wss://nostr.azzamo.net',
+        'wss://relay.primal.net',
+        'wss://relay.snort.social',
+        'wss://yabu.me'
+    ];
 
     // 联机 ICE：STUN = 发现本机公网地址、尝试打洞；TURN = 打洞失败时中继转发。
     // 同一 Wi-Fi 靠 host 候选即可连通；跨网络（尤其手机运营商 CGNAT / 对称 NAT）必须靠 STUN/TURN。

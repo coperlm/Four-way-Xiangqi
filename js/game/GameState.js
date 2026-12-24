@@ -206,6 +206,13 @@ class GameState {
         return this.isTeammate(attacker, target) && !!this.rules.friendlyFire;
     }
 
+    /** 该方此刻出局的话，对局是否随之结束（与 checkGameEnd 同一套条件） */
+    endsWithout(player) {
+        if (this.rules.victory === Config.VICTORY.ANY_KING) return true;
+        const rest = [0, 1, 2, 3].filter(p => p !== player && this.hasKing(p));
+        return new Set(rest.map(p => this.teamKey(p))).size <= 1;
+    }
+
     hasKing(player) {
         for (let x = 0; x < Config.BOARD_SIZE; x++) {
             for (let y = 0; y < Config.BOARD_SIZE; y++) {
