@@ -78,7 +78,8 @@ const listen = server => new Promise(r => server.listen(0, '127.0.0.1', () => r(
       }
     };
 
-    const newPage = async (url = BASE) => {
+    /** skewMs：把该页面的设备时钟拨快/拨慢 */
+    const newPage = async (url = BASE, skewMs = 0) => {
       const { browserContextId } = await send('Target.createBrowserContext');
       const { targetId } = await send('Target.createTarget', { url: 'about:blank', browserContextId });
       const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
@@ -86,6 +87,10 @@ const listen = server => new Promise(r => server.listen(0, '127.0.0.1', () => r(
       pages.set(sessionId, page);
       await send('Runtime.enable', {}, sessionId);
       await send('Page.enable', {}, sessionId);
+      if (skewMs) {
+        const source = `{ const now = Date.now; Date.now = () => now() + ${skewMs}; }`;
+        await send('Page.addScriptToEvaluateOnNewDocument', { source }, sessionId);
+      }
       await send('Page.setBypassCSP', { enabled: true }, sessionId);   // 仅为放行本机 ws:// 中继
       await send('Network.enable', {}, sessionId);
       await send('Network.setBypassServiceWorker', { bypass: true }, sessionId);
@@ -133,9 +138,9 @@ const listen = server => new Promise(r => server.listen(0, '127.0.0.1', () => r(
     await host.eval('window.onlineSession.create()');
     t('[P2P] 房主建房', await host.wait('window.onlineSession.active && window.onlineSession.roomId'));
     const room = await host.eval('window.onlineSession.roomId');
-    const a = await newPage(`${BASE}?room=${room}`);
-    const b = await newPage(`${BASE}?room=${room}`);
-    t('[P2P] 两名玩家经真实 WebRTC 入座', await host.wait('window.onlineSession.participants.filter(p => p.id).length === 3', 45000),
+    const a = await newPage(`${BASE}?room=${room}`, 10 * 60 * 1000);
+    const b = await newPage(`${BASE}?room=${room}`, -10 * 60 * 1000);
+    t('[P2P] 两名玩家（时钟快/慢 10 分钟）经真实 WebRTC 入座', await host.wait('window.onlineSession.participants.filter(p => p.id).length === 3', 45000),
       await host.eval('JSON.stringify(window.onlineSession.participants.map(p => !!p.id))'));
     // 身份签名绑定连接的 DTLS 证书指纹：取不到时会静默退化，这里用真实 WebRTC 核对
     const prints = async (p, peer) => JSON.parse(await p.eval(

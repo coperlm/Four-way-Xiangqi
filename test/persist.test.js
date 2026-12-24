@@ -105,6 +105,23 @@ run('存档测试', async () => {
     t('[v3] 悔棋后回合号正确', c.engine.perform({ type: 'undo' }) && c.gs.turn === 1 && c.gs.currentPlayer === 0, String(c.gs.turn));
   }
 
+  // ===== v3 没存被吃兵的朝向：按走子记录推出来，恢复后与原局面完全一致 =====
+  {
+    const a = client('p5b');
+    a.engine.newGame(Config.DEFAULT_RULES);
+    play(a, [[3, 7, 4, 7], [6, 7, 5, 7], [7, 3, 7, 4], [2, 3, 2, 4], [0, 6, 0, 5], [5, 7, 4, 7]]);
+    const s = a.gs.serialize();
+    const b = client('p5c');
+    store.set(b.engine.persistence.storageKey, JSON.stringify({
+      v: 3, timestamp: Date.now(), rules: s.rules, gamePhase: s.phase, currentPlayer: s.cp, turn: s.turn,
+      gameStartTime: Date.now() - 1000, winner: null, isDraw: false, ranking: null,
+      eliminationOrder: [], eliminationLog: [], outOfPlay: [], pieces: s.pieces,
+      moves: s.moves.map(m => [...m.slice(0, 6), m[7], m[7] < 0 ? -1 : m[8]]), undos: []
+    }));
+    b.engine.persistence.restoreGameState(b.engine, b.engine.persistence.loadGameState());
+    t('[v3] 恢复后与原局面一致（含被吃兵朝向）', JSON.stringify(b.gs.serialize()) === JSON.stringify(s), JSON.stringify(b.gs.getLastMove().captured));
+  }
+
   // ===== 联机对局不覆盖也不清掉单机存档 =====
   {
     const solo = client('p6');

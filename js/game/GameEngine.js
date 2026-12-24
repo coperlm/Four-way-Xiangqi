@@ -10,7 +10,8 @@ class GameEngine {
         this.session = null;          // OnlineSession 构造时挂入
         this.replay = null;           // Replay 构造时挂入
         this.gameStartTime = null;
-        this.turnStartedAt = null;    // 本回合开始时间（本机时钟）
+        this.turnStartedAt = null;    // 本回合开始时间（本机时钟，已扣除停表的时长）
+        this._pausedAt = null;        // 当前方离线而停表的时刻
 
         this._turnMark = null;
         this._timerKey = null;
@@ -120,7 +121,7 @@ class GameEngine {
             this.boardRenderer.renderPieces(m ? { fromX: m[0], fromY: m[1], toX: m[2], toY: m[3] } : undefined);
         }
         if (fx.move) this.announceMove(fx);
-        for (const event of events) this.announce(event);
+        this.announce(events);
         this.updateUI();
         if (!this.replaying) this.updateMoveHistory();
 
@@ -134,8 +135,25 @@ class GameEngine {
         const mark = `${this.gameState.currentPlayer}:${this.gameState.turn}`;
         if (mark !== this._turnMark) {
             this._turnMark = mark;
-            this.turnStartedAt = Date.now();
+            this.setTurnElapsed(0);
         }
+    }
+
+    /** 本回合已用的毫秒数（当前方离线期间不走） */
+    turnElapsed() {
+        if (!this.turnStartedAt) return 0;
+        return Math.max(0, (this._pausedAt === null ? Date.now() : this._pausedAt) - this.turnStartedAt);
+    }
+
+    setTurnElapsed(ms) {
+        this.turnStartedAt = Date.now() - ms;
+        this._pausedAt = null;
+    }
+
+    _pauseTurnClock(paused) {
+        if (paused) {
+            if (this._pausedAt === null) this._pausedAt = Date.now();
+        } else if (this._pausedAt !== null) this.setTurnElapsed(this.turnElapsed());
     }
 
     announceMove(fx) {
@@ -147,21 +165,29 @@ class GameEngine {
         if (window.sound) window.sound.play(fx.captured ? 'capture' : 'move');
     }
 
-    announce(event) {
-        if (event.type === 'end') return;
-        const name = Config.PLAYER_COLORS[event.player].name;
-        if (event.type === 'check') {
-            Utils.showBanner('将军', 'check', `${name}被将军`);
-            if (window.sound) window.sound.play('check');
-            return;
+    /** 一步棋的全部事件合成一个横幅：标题取第一件（出局排在将军前），其余写进小字，不互相覆盖 */
+    announce(events) {
+        const banners = {
+            captured: ['将帅被吃', 'danger', ' 出局'],
+            checkmate: ['将死', 'danger', ' 无路可走'],
+            stalemate: ['困毙', 'info', ' 无子可动'],
+            check: ['将军', 'check', '被将军']
+        };
+        let first = null;
+        const lines = [];
+        for (const event of events) {
+            if (event.type === 'end') continue;
+            const name = Config.PLAYER_COLORS[event.player].name;
+            const banner = banners[event.type === 'check' ? 'check' : event.reason];
+            if (!banner) {
+                Utils.showMessage(`${name}${event.reason === 'kicked' ? '被房主移出' : '认输'}！`, 'warning');
+                continue;
+            }
+            first = first || banner;
+            lines.push(name + banner[2]);
+            if (event.type === 'check' && window.sound) window.sound.play('check');
         }
-        const banner = {
-            captured: ['将帅被吃', 'danger', '出局'],
-            checkmate: ['将死', 'danger', '无路可走'],
-            stalemate: ['困毙', 'info', '无子可动']
-        }[event.reason];
-        if (banner) Utils.showBanner(banner[0], banner[1], `${name} ${banner[2]}`);
-        else Utils.showMessage(`${name}${event.reason === 'kicked' ? '被房主移出' : '认输'}！`, 'warning');
+        if (first) Utils.showBanner(first[0], first[1], lines.join(' · '));
     }
 
     /** 本地对局存档：进行中保存，终局清除 */
@@ -179,7 +205,7 @@ class GameEngine {
         this.gameState.load(game);
         this.gameStartTime = startedAt || Date.now();
         this._turnMark = `${this.gameState.currentPlayer}:${this.gameState.turn}`;
-        this.turnStartedAt = Date.now() - elapsed;
+        this.setTurnElapsed(elapsed);
         // 本地读档后，下一局与规则界面沿用存档里的规则
         if (this.session && !this.online) {
             const rules = this.gameState.rules;
@@ -314,12 +340,14 @@ class GameEngine {
 
     /**
      * 每步倒计时（仅提示）：只在联机对局进行中、且不在回放时计时。60 秒，≤10s 变红。
-     * 当前方离线时暂停（人不在，计时与催促都没意义）。
+     * 当前方离线时停表，回来后接着走（人不在，计时与催促都没意义）。
      */
     updateTurnTimer() {
         const gs = this.gameState;
-        const running = gs.gamePhase === 'playing' && this.online && !this.replaying
-            && !this.session.isColorOffline(gs.currentPlayer);
+        const live = gs.gamePhase === 'playing' && this.online;
+        const away = live && this.session.isColorOffline(gs.currentPlayer);
+        this._pauseTurnClock(away);
+        const running = live && !away && !this.replaying;
         const key = running ? `${gs.currentPlayer}:${gs.turn}:${this.turnStartedAt}` : 'off';
         if (key === this._timerKey) return;
         this._timerKey = key;

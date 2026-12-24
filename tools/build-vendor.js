@@ -8,8 +8,8 @@
  * （joinRoom 的第 3 个 callbacks 参数 / turnConfig / onJoinError 等）。随便换个版本
  * 可能静默改掉行为，所以重建后、写盘前会校验这几个 API 仍在产物里。
  *
- * 注意：升级后必须重新跑一遍 `npm test` + `npm run e2e` 再提交（真浏览器 E2E 用的
- * 是 test/e2e/transport.js 桩，覆盖不到本文件，但联机行为要靠上面的单测兜）。
+ * 注意：升级后必须重新跑一遍 `npm test` + `npm run e2e` + `npm run e2e:p2p` 再提交
+ * （e2e 用的是 test/e2e/transport.js 桩，只有 e2e:p2p 真正走本文件）。
  */
 const fs = require('fs');
 const path = require('path');
@@ -39,7 +39,34 @@ if (stale.length) {
   execSync(`npm i --no-save ${stale.map(([name, v]) => `${name}@${v}`).join(' ')}`, { cwd: ROOT, stdio: 'inherit' });
 }
 
-const result = require(path.join(ROOT, 'node_modules/esbuild')).buildSync({
+/**
+ * 联机库的时间只取自设备时钟，而中继会丢弃时间戳偏差大的事件：设备时间不准就找不到人
+ * （上游 trystero#219，0.27 仍未提供入口）。这里加一个可由应用校正的偏移，
+ * 并像 0.27 那样把订阅起点提前 60 秒，容忍对端的小偏差。源码对不上就报错，不静默跳过。
+ */
+const CLOCK_PATCH = [
+  ['const now = () => Math.floor(Date.now() / 1e3);',
+    'let clockOffsetMs = 0;\nconst setClockOffset = (ms) => { clockOffsetMs = ms; };\n'
+    + 'const now = () => Math.floor((Date.now() + clockOffsetMs) / 1e3);'],
+  ['const since = now();', 'const since = now() - 60;'],
+  ['export { createEvent,', 'export { setClockOffset, createEvent,']
+];
+const clockPlugin = {
+  name: 'clock',
+  setup(build) {
+    build.onLoad({ filter: /@trystero-p2p[\\/]nostr[\\/]dist[\\/]index\.mjs$/ }, ({ path: file }) => {
+      let contents = fs.readFileSync(file, 'utf8');
+      for (const [from, to] of CLOCK_PATCH) {
+        if (contents.split(from).length !== 2) throw new Error(`时钟补丁对不上源码：${from}`);
+        contents = contents.replace(from, to);
+      }
+      return { contents, loader: 'js' };
+    });
+  }
+};
+
+const bundle = () => require(path.join(ROOT, 'node_modules/esbuild')).build({
+  plugins: [clockPlugin],
   absWorkingDir: ROOT,
   // 联机库之外再导出 schnorr：应用用它做身份签名（trystero 本来就打包了同一份实现）
   stdin: {
@@ -58,8 +85,8 @@ const result = require(path.join(ROOT, 'node_modules/esbuild')).buildSync({
 });
 
 /** 文件头：实际打进产物的每个包的版本与版权行 + MIT 许可全文 */
-function banner() {
-  const dirs = [...new Set(Object.keys(result.metafile.inputs)
+function banner(inputs) {
+  const dirs = [...new Set(Object.keys(inputs)
     .filter(file => file.includes('node_modules/'))
     .map(file => file.match(/^.*node_modules\/(?:@[^/]+\/)?[^/]+/)[0]))].sort();
   let permission = '';
@@ -78,6 +105,7 @@ function banner() {
     '',
     ...packages,
     '',
+    '@trystero-p2p/nostr 有改动：时间来源可校正，订阅起点提前 60 秒（见 tools/build-vendor.js）。',
     '以上软件包均以 MIT 许可证发布：',
     '',
     ...permission.split('\n')
@@ -85,18 +113,20 @@ function banner() {
   return `/*!\n${lines.map(l => ` * ${l}`.trimEnd()).join('\n')}\n */\n`;
 }
 
-const code = result.outputFiles[0].text;
-// 压缩只改局部变量名，导出名与配置项属性名仍在
-const api = new Function(`${code}\nreturn Trystero;`)();
-const missing = ['joinRoom', 'selfId', 'schnorr', 'hashes', 'etc'].filter(name => !api[name])
-  .concat(['turnConfig', 'onJoinError'].filter(name => !code.includes(name)));
-if (missing.length) {
-  console.error(`[build-vendor] ✗ 产物里没找到：${missing.join(', ')}`
-    + '\n该版本的 API 可能已变——请检查 OnlineSession 后再提交。');
-  process.exit(1);
-}
+bundle().then(result => {
+  const code = result.outputFiles[0].text;
+  // 压缩只改局部变量名，导出名与配置项属性名仍在
+  const api = new Function(`${code}\nreturn Trystero;`)();
+  const missing = ['joinRoom', 'selfId', 'schnorr', 'hashes', 'etc', 'setClockOffset'].filter(name => !api[name])
+    .concat(['turnConfig', 'onJoinError'].filter(name => !code.includes(name)));
+  if (missing.length) {
+    console.error(`[build-vendor] ✗ 产物里没找到：${missing.join(', ')}`
+      + '\n该版本的 API 可能已变——请检查 OnlineSession 后再提交。');
+    process.exit(1);
+  }
 
-const out = banner() + code;
-fs.writeFileSync(OUT, out);
-const sha = crypto.createHash('sha256').update(out).digest('hex').slice(0, 12);
-console.log(`[build-vendor] 已重建 vendor/trystero.nostr.iife.js（${(Buffer.byteLength(out) / 1024).toFixed(0)} KB, sha256:${sha}）`);
+  const out = banner(result.metafile.inputs) + code;
+  fs.writeFileSync(OUT, out);
+  const sha = crypto.createHash('sha256').update(out).digest('hex').slice(0, 12);
+  console.log(`[build-vendor] 已重建 vendor/trystero.nostr.iife.js（${(Buffer.byteLength(out) / 1024).toFixed(0)} KB, sha256:${sha}）`);
+});

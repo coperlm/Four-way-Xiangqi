@@ -163,3 +163,13 @@ test('vendor/trystero：可加载、API 齐全，许可头的版本与 devDepend
   }
   assert.match(banner, /Permission is hereby granted/);
 });
+
+test('vendor/trystero：信令事件的时间按校正值走', async () => {
+  const api = new Function(`${read('vendor/trystero.nostr.iife.js')}\nreturn Trystero;`)();
+  const stamp = async () => JSON.parse(await api.createEvent('topic', 'x'))[1].created_at;
+  const now = Math.floor(Date.now() / 1000);
+  api.setClockOffset(47 * 60 * 1000);
+  assert.ok(Math.abs(await stamp() - now - 47 * 60) <= 2);
+  api.setClockOffset(0);
+  assert.ok(Math.abs(await stamp() - now) <= 2);
+});

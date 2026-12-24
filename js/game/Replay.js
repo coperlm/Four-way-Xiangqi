@@ -295,8 +295,12 @@ class Replay {
         el.querySelectorAll('.replay-move').forEach(node => {
             node.addEventListener('click', () => this.goto(Number(node.dataset.idx)));
         });
+        // 只滚动列表本身：scrollIntoView 会连页面一起滚，手机上棋盘会被滚出屏幕
         const cur = el.querySelector('.replay-move--active');
-        if (cur && cur.scrollIntoView) cur.scrollIntoView({ block: 'nearest' });
+        if (!cur) return;
+        const row = cur.getBoundingClientRect(), box = el.getBoundingClientRect();
+        if (row.top < box.top) el.scrollTop += row.top - box.top;
+        else if (row.bottom > box.bottom) el.scrollTop += row.bottom - box.bottom;
     }
 
     exit() {

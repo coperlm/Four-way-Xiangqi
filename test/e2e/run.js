@@ -229,7 +229,7 @@ class CDP {
       await p.reload();
       t('[读档] 弹出续局询问', await p.wait('!document.getElementById("confirmModal").classList.contains("hidden")'));
       await p.click('#confirmModalOk');
-      await hideModals(p);
+      t('[读档] 恢复后设置窗口让开', await p.wait('document.getElementById("setupModal").classList.contains("hidden")'));
       await p.click('#undoBtn');
       await p.click('#confirmModalOk');
       t('[读档] 悔棋后画面与状态一致', await p.wait(`${PIECES} === ${STATE_PIECES} && ${STATE_PIECES} === 40`), await p.eval(`${PIECES} + "/" + ${STATE_PIECES}`));
@@ -292,6 +292,21 @@ class CDP {
       if (!(await p.eval('!!window.gameEngine.gameState.selectedPiece'))) await tap('cell-0-6');
       await tap('cell-0-5');
       t('[触摸] 轻点走子', await p.wait('window.gameEngine.gameState.moveHistory.length === 1'));
+
+      // 手机上看回放：逐手查看不带着页面滚动；滚到底时最后一手不被控制条挡住
+      await p.eval(`(() => { const ge = window.gameEngine;
+        while (ge.gameState.moveHistory.length < 30) {
+          const gs = ge.gameState, own = gs.board.flat().filter(q => q && q.player === gs.currentPlayer);
+          const m = own.flatMap(q => ge.ruleValidator.getValidMoves(q.x, q.y).map(to => [q.x, q.y, to.x, to.y])).find(m => !gs.getPiece(m[2], m[3]));
+          ge.requestMove(...m);
+        }
+        window.replay.importText(window.replay.exportText()); window.scrollTo(0, 0); })()`);
+      for (let i = 0; i < 25; i++) await p.eval('document.getElementById("replayNextBtn").click()');
+      t('[回放] 逐手查看时页面不跟着滚', (await p.eval('window.scrollY')) === 0);
+      await p.eval('document.getElementById("replayLastBtn").click(); window.scrollTo(0, 99999)');
+      const gap = await p.eval(`document.getElementById('replayBar').getBoundingClientRect().top
+        - [...document.querySelectorAll('.replay-move')].pop().getBoundingClientRect().bottom`);
+      t('[回放] 最后一手不被控制条挡住', gap >= 0, gap);
       await p.close();
     }
 

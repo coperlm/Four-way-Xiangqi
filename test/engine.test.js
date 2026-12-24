@@ -38,6 +38,62 @@ run('引擎结算测试', async () => {
     t('[吃将] 混战未结束', c.gs.gamePhase === 'playing');
   }
 
+  // ===== 一步棋同时造成出局和将军：合成一个横幅，不互相覆盖 =====
+  {
+    const c = client();
+    c.engine.newGame({ mode: 'ffa' });
+    setup(c.gs, [
+      ['king', 0, 0, 9], ['rook', 0, 0, 1], ['king', 1, 8, 0], ['rook', 1, 9, 4], ['king', 2, 9, 9], ['king', 3, 0, 0]
+    ], 0);
+    banners.length = 0;
+    c.engine.perform({ type: 'move', from: [0, 1], to: [0, 0] });
+    t('[横幅] 出局与将军都看得到', banners.length === 1 && /^将帅被吃\|黑方 出局.*绿方被将军/.test(banners[0]), JSON.stringify(banners));
+  }
+
+  // ===== 悔棋不能跨过出局 =====
+  {
+    const c = client();
+    c.engine.newGame({ mode: 'ffa' });
+    kingCapturePosition(c);
+    c.engine.perform({ type: 'move', from: [0, 1], to: [0, 0] });
+    const before = JSON.stringify(c.gs.serialize());
+    t('[悔棋] 不能让出局方复活', c.engine.perform({ type: 'undo' }) === false && JSON.stringify(c.gs.serialize()) === before);
+  }
+
+  // ===== 送将提醒：按这步棋真实结算后的局面判断 =====
+  {
+    const act = async (rules, pieces, from, to, reply) => {
+      const c = client();
+      c.engine.newGame(rules);
+      setup(c.gs, pieces, 0);
+      asked.length = 0;
+      answer = reply;
+      c.engine.boardRenderer.activateCell(...from);
+      c.engine.boardRenderer.activateCell(...to);
+      await settle(2);
+      return { warned: asked.some(m => /被将军/.test(m)), moved: c.gs.moveHistory.length === 1, gs: c.gs };
+    };
+    const pinned = [
+      ['king', 0, 0, 9], ['rook', 0, 0, 5], ['rook', 3, 0, 2], ['king', 3, 3, 0], ['king', 1, 9, 0], ['king', 2, 9, 9]
+    ];
+    let r = await act({ mode: 'ffa' }, pinned, [0, 5], [5, 5], false);
+    t('[送将] 先提醒，取消则不走', r.warned && !r.moved);
+    r = await act({ mode: 'ffa' }, pinned, [0, 5], [5, 5], true);
+    t('[送将] 确认后照走', r.warned && r.moved);
+
+    r = await act(Config.DEFAULT_RULES, [
+      ['king', 0, 0, 9], ['rook', 0, 9, 4], ['king', 2, 9, 9], ['rook', 3, 0, 5], ['king', 1, 8, 0], ['king', 3, 1, 0]
+    ], [9, 4], [9, 9], false);
+    t('[送将] 吃将直接获胜时不误报', !r.warned && r.gs.gamePhase === 'finished' && r.gs.winner === 'TEAM1');
+
+    r = await act({ mode: 'ffa' }, [
+      ['king', 0, 0, 9], ['rook', 0, 2, 5], ['king', 3, 2, 0], ['pawn', 3, 0, 5, 'down'],
+      ['rook', 1, 0, 3], ['king', 1, 9, 0], ['king', 2, 9, 9]
+    ], [2, 5], [2, 0], false);
+    t('[送将] 吃将后对方棋子离场、露出自己的将时要提醒', r.warned && !r.moved);
+    answer = true;
+  }
+
   // ===== 吃将即胜：结算面板恰好弹一次，存档清掉 =====
   {
     const c = client();

@@ -198,6 +198,14 @@ class GameInterface {
                     : '请选择对局方式。';
         }
     }
+
+    /** 续上本地存档：设置窗口让开，直接看棋盘 */
+    resumeLocal() {
+        this._setSetupMode('local');
+        this.configured = true;
+        this.closeSetup();
+    }
+
     async startLocal() {
         const os = window.onlineSession;
         if (os && os.active) await os.leave();

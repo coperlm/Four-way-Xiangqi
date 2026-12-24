@@ -13,6 +13,8 @@ const HOST_WAIT_MS = 12000;             // 加入后这么久没收到房主名�
 const RECORD_TTL_MS = 2 * 60 * 60 * 1000;          // 房间记录可续的时长
 const FINISHED_RECORD_TTL_MS = 10 * 60 * 1000;     // 终局后只为“刚刷新/误关页面”保留房间
 const TAKEOVER_CONFIRM_MS = 8000;       // 接任后这么久没有任何人认账：说明只是自己和房主断开了
+const UNDO_REFUSED = '悔棋失败：不能悔过出局';
+const CLOCK_TIMEOUT_MS = 3000;          // 取服务器时间最多等这么久
 const TRYSTERO_SRC = 'vendor/trystero.nostr.iife.js';
 
 class OnlineSession {
@@ -29,6 +31,7 @@ class OnlineSession {
         this.roomId = null;
         this._openSeq = 0;
         this._closing = new Map();   // roomId → 正在退出的旧连接
+        this._clockOffset = null;    // 服务器时间 − 本机时间（毫秒）；null = 没取到
         this._resetRoomState();
     }
 
@@ -64,12 +67,13 @@ class OnlineSession {
         this._hostWaitTimer = null;
         this._hostGone = false;
         this._strayHost = false;      // 房主失联期间收到过认不出的房主名册
-        this._isolated = false;       // 房主：刷新过或与全体玩家失联过，可能已被别人接任
+        this._isolated = false;       // 房主：刷新过或与全体在座玩家失联过，可能已被别人接任
         this._reconnectedAt = null;   // 房主：失联后第一位在座玩家回来的时刻
         this._followed = false;       // 本任期是否有玩家认账
         this._tentative = false;      // 刚接任、还没有任何在座玩家认账
         this._greeted = null;
         this._lastSeq = 0;
+        this._latest = null;          // 玩家：最近收到的动作 { term, gameId, seq }（不论是否已执行）
         this._resyncPending = false;
         this._joinIssue = null;       // null | 'no-host' | 'connect-failed' | 'host-mismatch'
     }
@@ -138,7 +142,7 @@ class OnlineSession {
                 seats: this.participants.map(p => ({ key: p.key, name: p.name, colors: p.colors })),
                 game: this.started ? gs.serialize() : null,
                 startedAt: this.gameEngine.gameStartTime,
-                turnStartedAt: this.gameEngine.turnStartedAt
+                elapsed: this.gameEngine.turnElapsed()
             });
         }
         this._writeRecord(record);
@@ -258,6 +262,21 @@ class OnlineSession {
         return this._trysteroLoading;
     }
 
+    /**
+     * 信令中继按事件时间戳收发，设备时间差一分钟以上就互相找不到：
+     * 每次进房前按网站服务器的时间校正（HEAD 请求不经过 Service Worker）。
+     */
+    async _syncClock() {
+        try {
+            const sent = Date.now();
+            const res = await fetch('./package.json', {
+                method: 'HEAD', cache: 'no-store', signal: AbortSignal.timeout(CLOCK_TIMEOUT_MS)
+            });
+            const server = Date.parse(res.headers.get('date'));
+            if (server) this._clockOffset = server + 500 - (sent + Date.now()) / 2;   // Date 头只精确到秒
+        } catch (e) { /* 取不到就按本机时间，找不到房主时再提示检查 */ }
+    }
+
     _open(roomId, isHost, record) {
         const attempt = ++this._openSeq;
         if (globalThis.isSecureContext === false) {
@@ -267,11 +286,16 @@ class OnlineSession {
         }
         const previous = this.roomId;
         const old = this._teardown();
-        if (old) this._close(old, previous);
+        if (old) {
+            this._close(old, previous);
+            this.gameEngine.resetToReady();   // 重连期间不能把联机局面当本地对局继续走
+        }
 
         const connect = () => { if (attempt === this._openSeq) this._connect(roomId, isHost, record); };
         const waits = [];
-        if (typeof Trystero === 'undefined') waits.push(this._loadTrystero());
+        const loaded = typeof Trystero !== 'undefined';
+        if (!loaded) waits.push(this._loadTrystero());
+        if (!loaded || Trystero.setClockOffset) waits.push(this._syncClock());
         // 同一房间号须等旧连接退完：库会把尚未退出的旧 room 原样交回
         if (this._closing.has(roomId)) waits.push(this._closing.get(roomId));
         if (!waits.length) { connect(); return; }
@@ -295,8 +319,11 @@ class OnlineSession {
             || this.name || P.randomId(6);
 
         try {
-            const cfg = { appId: this.appId, password: roomId, maxReceiveBytes: P.MAX_RECEIVE_BYTES };
-            if (Config.RELAY_REDUNDANCY) cfg.relayConfig = { redundancy: Config.RELAY_REDUNDANCY };
+            if (Trystero.setClockOffset) Trystero.setClockOffset(this._clockOffset || 0);
+            const cfg = {
+                appId: this.appId, password: roomId, maxReceiveBytes: P.MAX_RECEIVE_BYTES,
+                relayConfig: { urls: Config.RELAYS }
+            };
             // 显式给出 STUN（+ 可选 TURN），否则跨网络（CGNAT/对称 NAT）常打不通
             const ice = Config.iceServers();
             if (ice.length) cfg.rtcConfig = { iceServers: ice };
@@ -361,7 +388,7 @@ class OnlineSession {
         }
         if (record.started && record.game) {
             try {
-                this.gameEngine.loadState(record.game, record.startedAt, Math.max(0, Date.now() - (record.turnStartedAt || Date.now())));
+                this.gameEngine.loadState(record.game, record.startedAt, record.elapsed);
                 this.started = true;
                 this.gameId = record.gameId;
                 this.myColors = me.colors.slice();
@@ -573,7 +600,7 @@ class OnlineSession {
             if (!this._joinIssue) return { text: `正在连接房主…（房间号 ${this.roomId}）` };
             if (this._joinIssue === 'host-mismatch') return { text: this._joinIssueText(), error: true };
             const what = this._joinIssue === 'no-host' ? '未找到房主' : '无法连接到房主';
-            return { text: `${what}（房间号 ${this.roomId}）· 可点「重试连接」，或确认房间号与网络`, error: true };
+            return { text: `${what}（房间号 ${this.roomId}）· 可点「重试连接」，或确认房间号与网络${this._clockHint()}`, error: true };
         }
         const n = this.seatList().length;
         return { text: `当前 ${n} 人 · ${this._seatPreview(n)} · ${this._countState()}` };
@@ -617,7 +644,6 @@ class OnlineSession {
         this._forgetPeer(peerId);
         if (this.isHost) {
             const p = this._byPeer(peerId);
-            if (this.started && !this._connectedPeers().size) { this._isolated = true; this._reconnectedAt = null; }
             if (!p) {
                 for (const other of this.participants) if (other.pending === peerId) other.pending = null;
                 return;
@@ -625,6 +651,12 @@ class OnlineSession {
             // 同身份的另一个页面在排队：由它接管座位
             p.id = p.pending || null;
             p.pending = null;
+            // 在座的对手全断开了，他们之间可能已有人接任；还连着的观战者不能证明我没掉线
+            if (this.started && p.colors.length
+                && !this.participants.some(x => x.key !== this.key && x.colors.length && x.id)) {
+                this._isolated = true;
+                this._reconnectedAt = null;
+            }
             // 大厅里离开的人、以及离开的观战者不占座位
             if (!p.id && (!this.started || !p.colors.length)) this.participants = this.participants.filter(x => x !== p);
             this._sendRoster();
@@ -674,7 +706,7 @@ class OnlineSession {
         }
         if (this._joinIssue === 'no-host') {
             return `找不到房主（房间号 ${this.roomId}）。请确认房主已创建房间并保持在线；若房间号无误，`
-                + '可能是双方网络无法直连——建议双方连接同一 Wi-Fi 后再点「重试连接」。';
+                + `可能是双方网络无法直连——建议双方连接同一 Wi-Fi 后再点「重试连接」${this._clockHint()}。`;
         }
         if (this._joinIssue === 'connect-failed') {
             const tail = Config.hasTurnServer()
@@ -683,6 +715,11 @@ class OnlineSession {
             return `无法连接到房主：${tail}。建议双方连接同一 Wi-Fi，或点「重试连接」。`;
         }
         return null;
+    }
+
+    /** 没能校正时间时才提醒：校正过就不是时间的问题 */
+    _clockHint() {
+        return this._clockOffset === null ? '；也请确认设备时间已设为自动（时间不准会互相找不到）' : '';
     }
 
     // ================= 名册与换房主 =================
@@ -749,7 +786,7 @@ class OnlineSession {
 
         if (peerId !== this.hostId) this.view.closeDrawPrompt();
         // 换了房主或任期，动作序号重新计
-        if (peerId !== this.hostId || d.term !== this.term) this._lastSeq = 0;
+        if (peerId !== this.hostId || d.term !== this.term) { this._lastSeq = 0; this._latest = null; }
         this.hostId = peerId;
         this.hostKey = d.hostKey;
         this.term = d.term;
@@ -836,7 +873,9 @@ class OnlineSession {
             if (!this.active || this.isHost || !this._hostGone) return;
             const now = this._failoverRank();
             // 除自己外看不见别的在座玩家时，分不清是房主掉了还是自己掉线：不接任。
-            const eligible = rank >= 0 && now >= 0 && this._successors().length > 1;
+            // 刚刷新、还没收到局面的也不接任：否则会用空棋盘覆盖所有人的对局。
+            const eligible = rank >= 0 && now >= 0 && this._successors().length > 1
+                && this.gameEngine.gameState.gamePhase !== 'ready';
             // 排名靠后了说明更优先的人又连上了：把机会让给他。
             if (eligible && now <= rank) this._becomeHost();
             // 接任轮不到自己，房间里却有认不出的房主（断线期间换过房主）：重新加入
@@ -961,15 +1000,10 @@ class OnlineSession {
     }
 
     // ================= 快照与动作同步 =================
-    _elapsed() {
-        const at = this.gameEngine.turnStartedAt;
-        return at ? Math.max(0, Date.now() - at) : 0;
-    }
-
     _snapshot() {
         return {
             term: this.term, seq: this.seq, gameId: this.gameId || '', game: this.gameEngine.gameState.serialize(),
-            startedAt: this.gameEngine.gameStartTime, elapsed: this._elapsed()
+            startedAt: this.gameEngine.gameStartTime, elapsed: this.gameEngine.turnElapsed()
         };
     }
 
@@ -994,6 +1028,9 @@ class OnlineSession {
         this.gameId = d.gameId;
         this.started = true;
         this._resyncPending = false;
+        // 等快照期间收到过更新的动作：它们没有执行，这份快照也不含，再要一份
+        const latest = this._latest;
+        if (latest && latest.term === d.term && latest.gameId === d.gameId && latest.seq > d.seq) this._resync();
         this._saveRecord();
         this._refresh();
         if (fresh && this.gameEngine.gameState.gamePhase === 'playing' && window.gameInterface) window.gameInterface.closeSetup();
@@ -1006,12 +1043,13 @@ class OnlineSession {
     }
 
     _onUpdate(d) {
+        this._latest = { term: d.term, gameId: d.gameId, seq: d.seq };
         if (d.term !== this.term || d.gameId !== this.gameId) { this._resync(); return; }
         if (d.seq <= this._lastSeq) return;
         if (d.seq !== this._lastSeq + 1) { this._resync(); return; }
         this._lastSeq = d.seq;
         const ge = this.gameEngine, gs = ge.gameState;
-        ge.turnStartedAt = Date.now() - d.elapsed;
+        ge.setTurnElapsed(d.elapsed);
         if (!ge.perform(d.action)) {
             Utils.showMessage('房主的操作非法，已拒绝', 'error');
             this._resync();
@@ -1031,7 +1069,7 @@ class OnlineSession {
         this.seq++;
         this.actUpdate.send({
             term: this.term, seq: this.seq, gameId: this.gameId, action,
-            cp: gs.currentPlayer, turn: gs.turn, elapsed: this._elapsed()
+            cp: gs.currentPlayer, turn: gs.turn, elapsed: this.gameEngine.turnElapsed()
         });
         this._saveRecord();
         this.view.render();
@@ -1064,6 +1102,7 @@ class OnlineSession {
         if (!this._canPlay('悔棋')) return;
         if (!this.isHost) { this.actIntent.send({ kind: 'undo' }, { target: this.hostId }); return; }
         if (this._hostAct({ type: 'undo' })) this._notice(`${this.name} 悔棋`);
+        else this.view.notify(UNDO_REFUSED);
     }
 
     /** 认输自己控制的全部颜色（2 人组队时一人控两色） */
@@ -1092,6 +1131,7 @@ class OnlineSession {
             }
             case 'undo':
                 if (this._hostAct({ type: 'undo' })) this._notice(`${p.name || '玩家'} 悔棋`);
+                else this._notice(UNDO_REFUSED, peerId);
                 break;
             case 'resign':
                 this._hostAct({ type: 'resign', colors: p.colors.slice(), reason: 'resign' });
