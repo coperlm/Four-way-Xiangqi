@@ -3,7 +3,7 @@
  * 运行: node test/regress.test.js
  */
 const S = require('./_sim');
-const { client, table, kill, leaveAll, advance, settle, t, run, setup, net, store } = S;
+const { client, table, kill, leaveAll, advance, settle, t, run, setup, net, store, sig } = S;
 const { IDLE_DISCONNECT_MS } = S.OnlineSession;
 
 const said = [];
@@ -15,6 +15,7 @@ const LAST = { mode: 'team', victory: 'last_team', friendlyFire: false };
 const MIN = 60 * 1000;
 const back = async c => { const next = client(c.name); next.session.resumeIfAny(); await settle(20); return next; };
 const colors = c => c.session.myColors.join();
+const sync = (...list) => list.every(c => sig(c) === sig(list[0]));
 
 run('回归测试', async () => {
   // ===== 对方整队掉线时，不能靠自己人同意就和棋 =====
@@ -29,6 +30,73 @@ run('回归测试', async () => {
     const again = await back(green);
     t('[求和] 对方回来同意后才成立', host.gs.isDraw && again.gs.isDraw);
     await leaveAll([...all, again]);
+  }
+
+  // ===== 联机悔棋要对手同意：只问在线的对手 =====
+  {
+    const { host, guests: [mate, green, black], all } = await table(4, { settings: LAST });
+    const asked = new Map(all.map(c => [c, []])), step = (c, ...m) => { c.engine.requestMove(...m); return settle(); };
+    for (const c of all) c.session.view.promptDraw = (name, undo) => new Promise(r => asked.get(c).push({ undo, answer: r }));
+    const count = () => all.map(c => asked.get(c).length).join();
+    await step(host, 0, 6, 0, 5);
+    host.session.requestUndo();
+    await settle();
+    t('[悔棋] 只问对手，不问队友，先不退', count() === '0,0,1,1' && asked.get(green)[0].undo === true && host.gs.moveHistory.length === 1, count());
+    asked.get(green)[0].answer(true);
+    await settle();
+    t('[悔棋] 还差一个人没答复', host.gs.moveHistory.length === 1);
+    asked.get(black)[0].answer(true);
+    await settle();
+    t('[悔棋] 对手都同意后各端一起退', all.every(c => c.gs.moveHistory.length === 0) && host.session.offer === null);
+
+    await step(host, 0, 6, 0, 5);
+    said.length = 0;
+    host.statuses.length = 0;
+    mate.session.requestUndo();
+    await settle();
+    asked.get(green)[1].answer(false);
+    await settle();
+    t('[悔棋] 有人拒绝就不退，并告诉大家', host.gs.moveHistory.length === 1 && host.session.offer === null && host.statuses.some(s => /悔棋被 .* 拒绝/.test(s)), host.statuses.join());
+
+    green.session.requestUndo();
+    await settle();
+    t('[悔棋] 对手里有房主时也问房主，写明是悔棋', asked.get(host).length === 1 && asked.get(mate).length === 1 && asked.get(host)[0].undo === true);
+    black.statuses.length = 0;
+    black.session.requestUndo();
+    await settle();
+    t('[悔棋] 还在等答复时不重复发起', asked.get(host).length === 1 && black.statuses.some(s => /还在等/.test(s)), black.statuses.join());
+    await step(green, 9, 6, 9, 5);
+    asked.get(host)[0].answer(true);
+    asked.get(mate)[0].answer(true);
+    await settle();
+    t('[悔棋] 期间有人走了棋，请求作废', host.gs.moveHistory.length === 2 && host.session.offer === null);
+
+    kill(green);
+    await settle();
+    mate.session.requestUndo();
+    await settle();
+    asked.get(black).at(-1).answer(true);
+    await settle();
+    t('[悔棋] 离线的对手不用等', host.gs.moveHistory.length === 1 && sync(host, mate, black));
+
+    host.session.requestUndo();
+    await settle();
+    kill(black);
+    await settle();
+    t('[悔棋] 问到一半对手都掉线：直接退', host.gs.moveHistory.length === 0 && host.session.offer === null);
+    await leaveAll(all);
+  }
+  {
+    const { host, guests: [guest], all } = await table(2, { settings: LAST });
+    host.session._asksUndo.clear();   // 旧版本页面：不认识这个请求
+    let asked = 0;
+    guest.session.view.promptDraw = () => { asked++; return Promise.resolve(false); };
+    host.engine.requestMove(0, 6, 0, 5);
+    await settle();
+    host.session.requestUndo();
+    await settle();
+    t('[悔棋] 对手是旧版页面：照旧直接退，不让它误当成求和', asked === 0 && host.gs.moveHistory.length === 0 && sync(host, guest));
+    await leaveAll(all);
   }
 
   // ===== 换过房主后，用原来的邀请链接也进得来 =====

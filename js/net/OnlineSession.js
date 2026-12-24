@@ -54,6 +54,7 @@ class OnlineSession {
         this._authSent = new Set();   // 已向哪些连接出示过身份
         this._botAware = new Set();   // 房主：支持电脑的连接（2.5 及以前的页面接任房主后不会替电脑走棋）
         this._canInherit = new Set(); // 房主：能直接接过房主的连接（2.7 起）
+        this._asksUndo = new Set();   // 房主：能答复悔棋请求的连接（旧版页面会把它当成求和）
         this._heir = null;            // 玩家：离开的房主指定的接任者
         this._stray = null;           // 玩家：最近一份没有采信的名册 [内容, 连接]
         this._pin = null;             // 玩家：首次认房主的依据 { hostKey, seatKeys }
@@ -67,7 +68,7 @@ class OnlineSession {
         this.participants = [];
         this.roster = null;           // 玩家侧：最近一次房主名册
         this.banned = new Set();
-        this.offer = null;            // 房主：进行中的求和 { id, yes:Set, message, at }
+        this.offer = null;            // 房主：进行中的求和或悔棋请求 { id, by, yes:Set, message, at }
         this._offerSeq = 0;
         this._offlineWait = null;
         this._failoverTimer = null;
@@ -547,6 +548,7 @@ class OnlineSession {
         this._authSent.delete(peerId);
         this._botAware.delete(peerId);
         this._canInherit.delete(peerId);
+        this._asksUndo.delete(peerId);
     }
 
     _connectedKeys() {
@@ -856,7 +858,7 @@ class OnlineSession {
         if (this.isHost || !this.room || !this.hostId) return;
         this._greeted = this.hostId;
         this._authTo(this.hostId);
-        this.actHello.send({ name: this.name, bots: true, heir: true }, { target: this.hostId });
+        this.actHello.send({ name: this.name, bots: true, heir: true, undo: true }, { target: this.hostId });
     }
 
     _onRoster(d, peerId) {
@@ -1058,6 +1060,7 @@ class OnlineSession {
         if (this.banned.has(key)) { this.actKick.send({}, { target: peerId }); return; }
         if (d.bots) this._botAware.add(peerId);
         if (d.heir) this._canInherit.add(peerId);
+        if (d.undo) this._asksUndo.add(peerId);
         let p = this._byKey(key);
         if (key === this.key) {
             this._notice('这是房主本人的身份（同一浏览器的另一个标签页），请用其他浏览器或无痕窗口加入', peerId);
@@ -1123,10 +1126,11 @@ class OnlineSession {
         [seats[i], seats[j]] = [mate, p];
     }
 
-    /** 给（重新）入座的玩家补发局面与进行中的求和 */
+    /** 给（重新）入座的玩家补发局面与进行中的求和、悔棋请求 */
     _welcome(peerId) {
         if (this.started) this._sendState(peerId);
-        if (this.offer) this.actDraw.send(this.offer.message, { target: peerId });
+        const { offer } = this;
+        if (offer && (!offer.message.undo || this._undoVoters(offer.by).some(p => p.id === peerId))) this.actDraw.send(offer.message, { target: peerId });
     }
 
     // ================= 开局 =================
@@ -1274,8 +1278,25 @@ class OnlineSession {
 
     requestUndo() {
         if (!this._canPlay('悔棋')) return;
-        if (!this.isHost) { this.actIntent.send({ kind: 'undo' }, { target: this.hostId }); return; }
-        if (!this._hostUndo(this.name)) this.view.notify(this.gameEngine.undoRefusal());
+        if (this.isHost) this._askUndo(this._byKey(this.key));
+        else this.actIntent.send({ kind: 'undo' }, { target: this.hostId });
+    }
+
+    /** 悔棋要由谁同意：还在场、在线的对手。队友和电脑不用问 */
+    _undoVoters(by) {
+        const gs = this.gameEngine.gameState, camp = p => gs.teamKey(p.colors[0]);
+        return this.participants.filter(p => !p.bot && p.colors.length && !this._eliminated(p.colors) && camp(p) !== camp(by)
+            && (p.key === this.key || this._asksUndo.has(p.id)));
+    }
+
+    _askUndo(p) {
+        const tell = text => (p.key === this.key ? this.view.notify(text) : this._notice(text, p.id));
+        if (this.offer) { tell('还在等大家答复，稍后再试'); return; }
+        if (!this.gameEngine.undoAction()) { tell(this.gameEngine.undoRefusal()); return; }
+        const voters = this._undoVoters(p);
+        if (!voters.length) { this._hostUndo(p.name); return; }
+        tell('已请求悔棋，等对方同意…');
+        this._propose(p, { undo: true }, voters);
     }
 
     _hostUndo(name) {
@@ -1315,7 +1336,7 @@ class OnlineSession {
                 break;
             }
             case 'undo':
-                if (!this._hostUndo(p.name)) this._notice(this.gameEngine.undoRefusal(), peerId);
+                this._askUndo(p);
                 break;
             case 'resign':
                 this._hostAct({ type: 'resign', colors: p.colors.slice(), reason: 'resign' });
@@ -1346,13 +1367,18 @@ class OnlineSession {
     _offerDraw(p) {
         if (this.offer) return;
         if (this.gameEngine.botsRefuseDraw()) { this._notice(`${p.name || '玩家'} 求和，电脑不同意`); return; }
+        this._propose(p, {}, this.participants.filter(q => q.id || q.key === this.key));
+    }
+
+    /** 发起求和或悔棋请求，逐个问 asked 里的人 */
+    _propose(by, extra, asked) {
         const id = ++this._offerSeq;
-        const message = { type: 'offer', id, name: p.name || '玩家', by: p.key };
-        this.offer = { id, yes: new Set([p.key]), message, at: Date.now() };
-        this.actDraw.send(message);
+        const message = { type: 'offer', id, name: by.name || '玩家', by: by.key, ...extra };
+        this.offer = { id, by, yes: new Set([by.key]), message, at: Date.now() };
+        for (const p of asked) if (p.key !== this.key) this.actDraw.send(message, { target: p.id });
         const me = this._byKey(this.key);
-        if (p !== me && me.colors.length && !this._eliminated(me.colors)) {
-            this.view.promptDraw(message.name).then(ok => { if (ok !== null) this._answerDraw(me, id, ok); });
+        if (by !== me && asked.includes(me) && me.colors.length && !this._eliminated(me.colors)) {
+            this.view.promptDraw(message.name, message.undo).then(ok => { if (ok !== null) this._answerDraw(me, id, ok); });
         }
         this._tryResolveDraw();
     }
@@ -1360,8 +1386,9 @@ class OnlineSession {
     _answerDraw(p, id, accept) {
         if (!this.offer || this.offer.id !== id || !p.colors.length || this._eliminated(p.colors)) return;
         if (!accept) {
+            const what = this.offer.message.undo ? '悔棋' : '求和';
             this._voidDraw();
-            this._notice(`求和被 ${p.name || '玩家'} 拒绝`);
+            this._notice(`${what}被 ${p.name || '玩家'} 拒绝`);
             return;
         }
         this.offer.yes.add(p.key);
@@ -1371,6 +1398,11 @@ class OnlineSession {
     /** 所有仍在场且在线的真人都同意才和棋（电脑在提议时已表态）；其他在场者全部离线时不能单方面和棋 */
     _tryResolveDraw() {
         if (!this.offer || !this.inProgress()) return;
+        const { by, message } = this.offer;
+        if (message.undo) {
+            if (this._undoVoters(by).every(p => this.offer.yes.has(p.key))) this._hostUndo(by.name);
+            return;
+        }
         const seated = this.participants.filter(p => !p.bot && p.colors.length && !this._eliminated(p.colors));
         const need = seated.filter(p => p.key === this.key || p.id);
         if (need.length < Math.min(2, seated.length)) return;
@@ -1390,7 +1422,7 @@ class OnlineSession {
         if (d.type === 'void') { this.view.closeDrawPrompt(); return; }
         if (d.by === this.key || !this.myColors.length || this._eliminated(this.myColors)) return;
         const host = this.hostId;
-        this.view.promptDraw(Net.Protocol.clean(d.name, Net.Protocol.MAX_NAME)).then(ok => {
+        this.view.promptDraw(Net.Protocol.clean(d.name, Net.Protocol.MAX_NAME), d.undo).then(ok => {
             if (ok !== null && this.hostId === host) this.actIntent.send({ kind: 'draw-answer', id: d.id, accept: ok }, { target: host });
         });
     }

@@ -59,14 +59,16 @@ const Protocol = (() => {
             && (d.played === undefined || uint(d.played)),   // 本局已下的毫秒数（3.0 起）：各端时钟不一定准，不能直接用房主的开始时刻
         update: d => obj(d) && uint(d.term) && uint(d.seq) && str(d.gameId, 32) && action(d.action)
             && color(d.cp) && uint(d.turn) && uint(d.elapsed),
-        draw: d => obj(d) && uint(d.id) && (d.type === 'void' || (d.type === 'offer' && str(d.name, 64) && hex(d.by, 24))),
+        // undo：请求的是悔棋，不是和棋；只发给 hello 里声明过 undo 的页面
+        draw: d => obj(d) && uint(d.id) && (d.undo === undefined || d.undo === true)
+            && (d.type === 'void' || (d.type === 'offer' && str(d.name, 64) && hex(d.by, 24))),
         notice: d => obj(d) && str(d.text, MAX_NOTICE),
         kick: d => obj(d),
         yield: d => obj(d) && str(d.to, 64) && hex(d.key, 24)
             && (d.leaving === undefined || d.leaving === true),   // 房主离开前指定接任者
         auth: d => obj(d) && hex(d.pub, 64) && hex(d.sig, 128),
-        // bots：这个页面支持电脑（2.6 起）；heir：能直接接过房主（2.7 起）
-        hello: d => obj(d) && str(d.name, 64) && [d.bots, d.heir].every(v => v === undefined || v === true),
+        // bots：这个页面支持电脑（2.6 起）；heir：能直接接过房主（2.7 起）；undo：能答复悔棋请求
+        hello: d => obj(d) && str(d.name, 64) && [d.bots, d.heir, d.undo].every(v => v === undefined || v === true),
         intent: d => {
             if (!obj(d)) return false;
             switch (d.kind) {

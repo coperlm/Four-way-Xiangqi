@@ -211,11 +211,11 @@ class OnlineView {
      * 页内非阻塞询问（不能用 confirm()：后台标签页里会被浏览器直接当“取消”）。
      * @returns {Promise<boolean|null>} null = 提议已作废
      */
-    promptDraw(name) {
+    promptDraw(name, undo) {
         this.closeDrawPrompt();
         const $ = id => (typeof document !== 'undefined' && document.getElementById ? document.getElementById(id) : null);
         const box = $('drawPrompt'), text = $('drawPromptText'), ok = $('drawAcceptBtn'), no = $('drawRejectBtn');
-        const question = `『${name}』提议和棋，是否同意？`;
+        const question = undo ? `『${name}』想悔棋，是否同意？` : `『${name}』提议和棋，是否同意？`;
         if (!box || !text || !ok || !no) return Promise.resolve(confirm(question));   // 无 DOM（测试）时退化
         text.textContent = question;
         box.classList.remove('hidden');
