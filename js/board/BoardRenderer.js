@@ -10,6 +10,7 @@ class BoardRenderer {
         this.enabled = true;
         this.cellSize = 0;
         this._cursor = { x: 0, y: 9 };       // 键盘焦点所在格
+        this._cells = [];                    // 每格的 DOM 与当前显示内容，重绘时只改有变化的
         this._resizeTimer = null;
 
         this.initializeBoard();
@@ -65,17 +66,21 @@ class BoardRenderer {
         this.fontSize = sizes.fontSize;
 
         this.boardElement.innerHTML = '';
+        this._cells = [];
         // 均匀网格：10×10 等距，棋子落在交叉点；河界只是“空白带”，不额外占宽
         this.boardElement.style.display = 'grid';
         this.boardElement.style.gridTemplateColumns = `repeat(${Config.BOARD_SIZE}, ${cellSize}px)`;
         this.boardElement.style.gridTemplateRows = `repeat(${Config.BOARD_SIZE}, ${cellSize}px)`;
         this.boardElement.style.gap = '0';
+        // 占位尺寸（样式表里的 --cell）到此为止，之后由格子撑开
+        this.boardElement.style.width = this.boardElement.style.height = 'fit-content';
 
         for (let y = 0; y < Config.BOARD_SIZE; y++) {
             for (let x = 0; x < Config.BOARD_SIZE; x++) {
                 const cell = this.createCell(x, y);
                 cell.style.gridColumn = x + 1;
                 cell.style.gridRow = y + 1;
+                this._cells[x * Config.BOARD_SIZE + y] = { x, y, el: cell, base: cell.className, marks: '', label: '', piece: null };
                 this.boardElement.appendChild(cell);
             }
         }
@@ -107,7 +112,8 @@ class BoardRenderer {
     }
 
     _cell(x, y) {
-        return document.getElementById(CoordinateMapper.positionToId(x, y));
+        const cell = this._cells[x * Config.BOARD_SIZE + y];
+        return cell && cell.el;
     }
 
     // ---- 棋盘内容区坐标（等距：每格 cellSize） ----
@@ -237,7 +243,7 @@ class BoardRenderer {
 
     // ================= 渲染 =================
     /**
-     * 按当前局面重绘棋子与全部标记。传 move（{fromX,fromY,toX,toY}）时附带走子动画。
+     * 让画面与当前局面一致（棋子与全部标记）。传 move（{fromX,fromY,toX,toY}）时附带走子动画。
      */
     renderPieces(move) {
         let ghost = null, capGhost = null;
@@ -246,12 +252,27 @@ class BoardRenderer {
             capGhost = this._captureCapturedGhost(move);
         }
 
-        this.boardElement.querySelectorAll('.chess-piece').forEach(el => el.remove());
-        for (let x = 0; x < Config.BOARD_SIZE; x++) {
-            for (let y = 0; y < Config.BOARD_SIZE; y++) {
-                const piece = this.gameState.getPiece(x, y);
-                if (piece) this.renderPiece(piece, x, y);
+        const gs = this.gameState;
+        const playing = gs.gamePhase === 'playing';
+        const mine = this.engine.online ? this.engine.session.myColors : null;
+        for (const cell of this._cells) {
+            const piece = gs.getPiece(cell.x, cell.y);
+            if (!piece) {
+                if (cell.piece) { cell.piece.remove(); cell.piece = null; }
+                continue;
             }
+            if (!cell.piece || cell.player !== piece.player || cell.type !== piece.type) {
+                if (cell.piece) cell.piece.remove();
+                cell.piece = this._createPiece(piece);
+                cell.player = piece.player;
+                cell.type = piece.type;
+                cell.el.appendChild(cell.piece);
+            }
+            // 本地：高亮当前回合方；联机：高亮自己的棋子，轮到自己时再加 my-turn
+            const current = playing && piece.player === gs.currentPlayer;
+            const own = playing && !!mine && mine.includes(piece.player);
+            cell.piece.classList.toggle('turn-active', mine ? own : current);
+            cell.piece.classList.toggle('my-turn', own && current);
         }
         this.refreshMarks();
 
@@ -260,9 +281,7 @@ class BoardRenderer {
         if (move) this._bounceLandedPiece(move);
     }
 
-    renderPiece(piece, x, y) {
-        const cell = this._cell(x, y);
-        if (!cell) return;
+    _createPiece(piece) {
         const el = document.createElement('div');
         el.className = 'chess-piece';
         el.dataset.player = piece.player;
@@ -271,77 +290,67 @@ class BoardRenderer {
         el.style.height = `${this.pieceSize}px`;
         el.style.fontSize = `${this.fontSize}px`;
         el.style.lineHeight = `${this.pieceSize}px`;
-
-        // 本地：高亮当前回合方；联机：高亮自己的棋子，轮到自己时再加 my-turn
-        if (this.gameState.gamePhase === 'playing') {
-            const current = piece.player === this.gameState.currentPlayer;
-            if (this.engine.online) {
-                if (this.engine.session.myColors.includes(piece.player)) {
-                    el.classList.add('turn-active');
-                    if (current) el.classList.add('my-turn');
-                }
-            } else if (current) {
-                el.classList.add('turn-active');
-            }
-        }
         el.textContent = piece.getName();
-        cell.appendChild(el);
+        return el;
     }
 
     /** 上一步、将军、选中与可走点、预备走子，以及每格的无障碍名称 */
     refreshMarks() {
-        if (!this.boardElement) return;
         const gs = this.gameState;
-        this.boardElement.querySelectorAll('.chess-cell').forEach(cell => {
-            cell.classList.remove('last-move-from', 'last-move-to', 'check', 'possible-move', 'enemy-piece', 'premove-from', 'premove-to');
-            const x = +cell.dataset.x, y = +cell.dataset.y;
-            const piece = gs.getPiece(x, y);
-            cell.setAttribute('aria-label', `${x}列${y}行 ${piece ? Config.PLAYER_COLORS[piece.player].name + piece.getName() : '空'}`);
-            const el = cell.querySelector('.chess-piece');
-            if (el) el.classList.remove('selected');
-        });
+        const marks = new Map();   // 格子序号 → 标记类名
+        const mark = (x, y, cls) => {
+            const i = x * Config.BOARD_SIZE + y;
+            marks.set(i, `${marks.get(i) || ''} ${cls}`);
+        };
 
         const last = gs.getLastMove();
         if (last) {
-            this._mark(last.from.x, last.from.y, 'last-move-from');
-            this._mark(last.to.x, last.to.y, 'last-move-to');
+            mark(last.from.x, last.from.y, 'last-move-from');
+            mark(last.to.x, last.to.y, 'last-move-to');
         }
 
         if (gs === this.engine.gameState && gs.gamePhase === 'playing') {
             for (let p = 0; p < 4; p++) {
                 const king = this.ruleValidator.pieceManager.findKing(p);
-                if (king && this.ruleValidator.pieceManager.isInCheck(p)) this._mark(king.x, king.y, 'check');
+                if (king && this.ruleValidator.pieceManager.isInCheck(p)) mark(king.x, king.y, 'check');
             }
         }
 
         const sel = gs.selectedPiece;
         if (sel) {
-            const el = this._cell(sel.x, sel.y)?.querySelector('.chess-piece');
-            if (el) el.classList.add('selected');
             const glyph = Config.PIECE_NAMES[sel.piece.player][sel.piece.type];
-            for (const move of gs.possibleMoves) {
-                const cell = this._cell(move.x, move.y);
-                if (!cell) continue;
-                if (gs.getPiece(move.x, move.y)) {
-                    cell.classList.add('enemy-piece');
+            for (const { x, y } of gs.possibleMoves) {
+                if (gs.getPiece(x, y)) {
+                    mark(x, y, 'enemy-piece');
                 } else {
-                    cell.classList.add('possible-move');
-                    cell.dataset.hint = glyph;
-                    cell.dataset.hp = String(sel.piece.player);
+                    mark(x, y, 'possible-move');
+                    const el = this._cell(x, y);
+                    el.dataset.hint = glyph;
+                    el.dataset.hp = String(sel.piece.player);
                 }
-                cell.setAttribute('aria-label', cell.getAttribute('aria-label') + '，可走');
             }
         }
 
         if (this.premove) {
-            this._mark(this.premove.from[0], this.premove.from[1], 'premove-from');
-            if (this.premove.to) this._mark(this.premove.to[0], this.premove.to[1], 'premove-to');
+            mark(this.premove.from[0], this.premove.from[1], 'premove-from');
+            if (this.premove.to) mark(this.premove.to[0], this.premove.to[1], 'premove-to');
         }
-    }
 
-    _mark(x, y, cls) {
-        const cell = this._cell(x, y);
-        if (cell) cell.classList.add(cls);
+        this._cells.forEach((cell, i) => {
+            const own = marks.get(i) || '';
+            if (cell.marks !== own) {
+                cell.marks = own;
+                cell.el.className = cell.base + own;
+            }
+            const piece = gs.getPiece(cell.x, cell.y);
+            const label = `${cell.x}列${cell.y}行 ${piece ? Config.PLAYER_COLORS[piece.player].name + piece.getName() : '空'}`
+                + (/possible-move|enemy-piece/.test(own) ? '，可走' : '');
+            if (cell.label !== label) {
+                cell.label = label;
+                cell.el.setAttribute('aria-label', label);
+            }
+            if (cell.piece) cell.piece.classList.toggle('selected', !!sel && sel.x === cell.x && sel.y === cell.y);
+        });
     }
 
     /** 落子弹跳：走子到位后棋子轻微“压一下”（等飞行动画基本结束再触发） */
@@ -368,13 +377,14 @@ class BoardRenderer {
         return true;
     }
 
-    /** 在重绘前抓取起点棋子的“影子”（DOM 仍是走子前状态） */
+    /** 在重绘前抓取起点棋子的“影子”（DOM 仍是走子前状态）；位置也在此量好，免得重绘后再触发一次布局 */
     _captureMoveGhost(move) {
         try {
             const cell = this._cell(move.fromX, move.fromY);
             const el = cell && cell.querySelector('.chess-piece');
             if (!el) return null;
-            return { node: el.cloneNode(true), rect: el.getBoundingClientRect() };
+            const to = this._cell(move.toX, move.toY).getBoundingClientRect();
+            return { node: el.cloneNode(true), rect: el.getBoundingClientRect(), to };
         } catch (e) { return null; }
     }
 
@@ -384,7 +394,7 @@ class BoardRenderer {
             const toCell = this._cell(move.toX, move.toY);
             if (!toCell) return;
             const real = toCell.querySelector('.chess-piece');
-            const tr = toCell.getBoundingClientRect();
+            const tr = ghost.to;
             // 取消上一段未完成的动画
             if (this._ghost) { try { this._ghost.remove(); } catch (e) {} }
             if (this._ghostReal) { try { this._ghostReal.style.opacity = ''; } catch (e) {} }
