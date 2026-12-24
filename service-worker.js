@@ -7,7 +7,7 @@ const CACHE_PREFIX = 'chess-4p-';   // 同一 origin 上可能还有别的站点
 const BUILD_PREFIX = CACHE_PREFIX + 'build-';   // 2.3.x 及以前的缓存名没有 build-
 const CACHE_NAME = BUILD_PREFIX + BUILD;
 const SCOPE = new URL('./', self.location.href).href;
-const TURN_URL = SCOPE + 'js/net/turn.json';    // 中继凭据会定期更换，不能用旧的
+const TURN_URL = SCOPE + 'js/net/turn.json';    // 中继凭据可能更换，总是取最新的
 const TURN_TIMEOUT_MS = 2500;
 
 // no-cache：向服务器校验，避免把浏览器 HTTP 缓存里的旧文件装进新缓存。

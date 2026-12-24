@@ -12,6 +12,19 @@ run('联机加入阶段测试', async () => {
   t('含国内 STUN', ice.some(s => String(s.urls).includes('stun.qq.com')));
   t('默认未配置 TURN', Config.hasTurnServer() === false);
 
+  // 中继走 UDP 时丢包会让落子卡几秒：有 TCP / TLS 地址就只用它们
+  const auth = { username: 'u', credential: 'c' };
+  const relays = () => Config.iceServers().slice(ice.length).flatMap(s => s.urls).join(' ');
+  Config.turnServers = [
+    { urls: 'stun:s.example:80' }, { urls: 'turn:r.example:80', ...auth }, { urls: ['turn:r.example:443', 'turn:r.example:80?transport=tcp'], ...auth },
+    { urls: 'turn:r.example:3478?transport=udp', ...auth }, { urls: 'turns:r.example:443?transport=tcp', ...auth }
+  ];
+  t('中继只用 TCP / TLS 地址', relays() === 'stun:s.example:80 turn:r.example:80?transport=tcp turns:r.example:443?transport=tcp', relays());
+  t('筛选后仍带凭据', Config.iceServers().slice(-1)[0].credential === 'c');
+  Config.turnServers = [{ urls: 'stun:s.example:80' }, { urls: 'turn:r.example:80', ...auth }];
+  t('只有 UDP 中继时照用', relays() === 'stun:s.example:80 turn:r.example:80', relays());
+  Config.turnServers = [];
+
   const host = client();
   host.session.create();
   await settle();
@@ -36,10 +49,25 @@ run('联机加入阶段测试', async () => {
   const warn = console.warn;
   console.warn = () => {};
   net.entry(blocked.session.selfId).callbacks.onJoinError({ error: 'could not connect after exchanging SDP' });
-  console.warn = warn;
-  t('建连失败给出专门提示', /无法连接到房主/.test(blocked.session.lobbyHint().text));
+  let state = blocked.session.lobbyHint();
+  t('首次没连上时不报错，只说正在重试', !state.error && /自动重试/.test(state.text), state.text);
   await advance(OnlineSession.HOST_WAIT_MS + 100);
-  t('超时不覆盖更具体的提示', /无法连接到房主/.test(blocked.session.lobbyHint().text));
+  state = blocked.session.lobbyHint();
+  t('到时限仍没连上才报连接失败', state.error && /无法连接到房主/.test(state.text), state.text);
+
+  net.entry(lost.session.selfId).callbacks.onJoinError({ error: 'handshake timed out' });
+  console.warn = warn;
+  t('提示找不到房主后又发现连不上，换成更具体的说明', /无法连接到房主/.test(lost.session.lobbyHint().text));
+
+  // ---- 已离开的房间迟到的报错 ----
+  const moved = client();
+  moved.session.join('nobody77');
+  await settle();
+  const stale = net.entry(moved.session.selfId).callbacks;
+  moved.session.join('nobody66');
+  await settle();
+  stale.onJoinError({ error: 'incorrect room password when decrypting offer' });
+  t('离开的房间迟到的报错不影响当前房间', /正在连接房主/.test(moved.session.lobbyHint().text), moved.session.lobbyHint().text);
 
   // ---- 房主出现后提示清除 ----
   const early = client();
@@ -62,5 +90,5 @@ run('联机加入阶段测试', async () => {
   t('http 局域网地址下明确提示而非静默失败', insecure.session.active === false && /HTTPS/.test(insecure.statuses[0]));
   delete globalThis.isSecureContext;
 
-  await leaveAll([host, lost, blocked, early, late]);
+  await leaveAll([host, lost, blocked, moved, early, late]);
 });

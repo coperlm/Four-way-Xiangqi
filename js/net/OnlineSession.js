@@ -9,7 +9,7 @@ const Net = typeof module !== 'undefined' && module.exports
 const ONLINE_FAILOVER_MS = 20000;
 const ONLINE_FAILOVER_STEP_MS = 5000;   // 首选接任者没动静时，下一位依次顶上
 const OFFLINE_SKIP_MS = 90000;          // 轮到离线玩家后等这么久仍未重连才跳过其回合
-const HOST_WAIT_MS = 12000;             // 加入后这么久没收到房主名册即提示“找不到房主”
+const HOST_WAIT_MS = 20000;             // 加入后这么久没收到房主名册才提示失败（联机库首次握手失败会自动重试，要容得下一次）
 const RECORD_TTL_MS = 2 * 60 * 60 * 1000;          // 房间记录可续的时长
 const FINISHED_RECORD_TTL_MS = 10 * 60 * 1000;     // 终局后只为“刚刷新/误关页面”保留房间
 const TAKEOVER_CONFIRM_MS = 8000;       // 接任后这么久没有任何人认账：说明只是自己和房主断开了
@@ -76,6 +76,7 @@ class OnlineSession {
         this._latest = null;          // 玩家：最近收到的动作 { term, gameId, seq }（不论是否已执行）
         this._resyncPending = false;
         this._joinIssue = null;       // null | 'no-host' | 'connect-failed' | 'host-mismatch'
+        this._joinFailed = false;     // 找到过对方但没连上（联机库会自动重试）
     }
 
     init() {
@@ -278,7 +279,7 @@ class OnlineSession {
         } catch (e) { /* 取不到就按本机时间，找不到房主时再提示检查 */ }
     }
 
-    /** 中继凭据会定期更换，每次进房前都取最新的；取不到就沿用上一份 */
+    /** 中继凭据可能更换，每次进房前都取最新的；取不到就沿用上一份 */
     async _loadTurn() {
         try {
             const res = await fetch(TURN_SRC, { cache: 'no-cache', signal: AbortSignal.timeout(PREJOIN_TIMEOUT_MS) });
@@ -337,7 +338,9 @@ class OnlineSession {
             // 显式给出 STUN（+ 可选 TURN），否则跨网络（CGNAT/对称 NAT）常打不通
             const ice = Config.iceServers();
             if (ice.length) cfg.rtcConfig = { iceServers: ice };
-            this.room = Trystero.joinRoom(cfg, roomId, { onJoinError: info => this._onJoinError(info) });
+            // 已离开的房间也可能迟到地报错，不能算到当前房间头上
+            const room = Trystero.joinRoom(cfg, roomId, { onJoinError: info => { if (this.room === room) this._onJoinError(info); } });
+            this.room = room;
         } catch (e) {
             this.room = null;
             this.view.setStatus('加入房间失败: ' + (e && e.message), 'error');
@@ -607,7 +610,7 @@ class OnlineSession {
     lobbyHint() {
         if (!this.active) return { text: '' };
         if (!this.isHost && !this.roster) {
-            if (!this._joinIssue) return { text: `正在连接房主…（房间号 ${this.roomId}）` };
+            if (!this._joinIssue) return { text: `${this._joinFailed ? '连接不顺，正在自动重试…' : '正在连接房主…'}（房间号 ${this.roomId}）` };
             if (this._joinIssue === 'host-mismatch') return { text: this._joinIssueText(), error: true };
             const what = this._joinIssue === 'no-host' ? '未找到房主' : '无法连接到房主';
             return { text: `${what}（房间号 ${this.roomId}）· 可点「重试连接」，或确认房间号与网络${this._clockHint()}`, error: true };
@@ -683,8 +686,9 @@ class OnlineSession {
     _onJoinError(info) {
         if (!this.active || this.isHost || this.roster) return;
         if (info && info.error) console.warn('[online] join error:', info.error);
-        this._joinIssue = 'connect-failed';
-        Utils.showMessage('无法连接到房主（网络受限）', 'warning');
+        this._joinFailed = true;
+        // 库会自动重试，多半随后就连上：等到时限仍没连上才算失败
+        if (this._joinIssue === 'no-host') this._joinIssue = 'connect-failed';
         this._refreshStatus();
         this.view.render();
     }
@@ -704,8 +708,8 @@ class OnlineSession {
     _onHostWaitTimeout() {
         if (!this.active || this.isHost || this.roster) return;
         if (this._joinIssue) return;   // 已有更具体的提示
-        this._joinIssue = 'no-host';
-        Utils.showMessage('找不到房主：请检查房间号与网络', 'warning');
+        this._joinIssue = this._joinFailed ? 'connect-failed' : 'no-host';
+        Utils.showMessage(this._joinFailed ? '暂时连不上房主，仍在自动重试' : '找不到房主：请检查房间号与网络', 'warning');
         this._refreshStatus();
         this.view.render();
     }
@@ -722,7 +726,7 @@ class OnlineSession {
             const tail = Config.hasTurnServer()
                 ? '已启用中继仍失败，可能是当前网络限制了 P2P / 中继连接'
                 : '当前未配置 TURN 中继，对称 NAT / 运营商网络下可能无法直连';
-            return `无法连接到房主：${tail}。建议双方连接同一 Wi-Fi，或点「重试连接」。`;
+            return `无法连接到房主：${tail}。页面仍在自动重试，也可点「重试连接」，或双方换个网络。`;
         }
         return null;
     }

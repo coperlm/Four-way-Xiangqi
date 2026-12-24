@@ -60,9 +60,17 @@ class Config {
     // 生成 js/net/turn.json（不入库），OnlineSession 每次进房前取最新的一份放到这里。详见 README。
     static turnServers = [];
 
-    /** 供 Trystero rtcConfig.iceServers 使用的完整 ICE 列表 */
+    /**
+     * 供 Trystero rtcConfig.iceServers 使用的完整 ICE 列表。
+     * 中继只用 TCP / TLS 地址：浏览器会优先选 UDP 中继，而它跨境丢包可达三成，数据通道每次重传要等 1 秒以上，
+     * 表现为连接超时、落子卡几秒。能直连时不经过中继，不受影响。只配了 UDP 地址时照用。
+     */
     static iceServers() {
-        return [...Config.ICE_STUN_SERVERS, ...Config.turnServers];
+        const reliable = Config.turnServers
+            .map(s => ({ ...s, urls: [].concat(s.urls).filter(u => !/^turn:/i.test(u) || /[?&]transport=tcp/i.test(u)) }))
+            .filter(s => s.urls.length);
+        const hasRelay = reliable.some(s => s.urls.some(u => /^turns?:/i.test(u)));
+        return [...Config.ICE_STUN_SERVERS, ...(hasRelay ? reliable : Config.turnServers)];
     }
 
     /** 是否配置了 TURN（用于区分“无法直连”与“中继也不通”的提示文案）。 */
