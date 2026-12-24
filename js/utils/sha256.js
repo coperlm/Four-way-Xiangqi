@@ -1,4 +1,4 @@
-// SHA-256（UTF-8 字符串 → 64 位十六进制）。
+// SHA-256（UTF-8 字符串或字节数组 → 64 位十六进制）。
 // 同步纯实现、不依赖 crypto.subtle：http:// 局域网等非安全上下文里算出的回放签名与 HTTPS 页面一致。
 const sha256Hex = (() => {
     const K = new Uint32Array([
@@ -13,8 +13,8 @@ const sha256Hex = (() => {
     ]);
     const rotr = (x, n) => (x >>> n) | (x << (32 - n));
 
-    return function (text) {
-        const bytes = new TextEncoder().encode(text);
+    return function (input) {
+        const bytes = typeof input === 'string' ? new TextEncoder().encode(input) : input;
         const blocks = ((bytes.length + 8) >> 6) + 1;
         const words = new Uint32Array(blocks * 16);
         for (let i = 0; i < bytes.length; i++) words[i >> 2] |= bytes[i] << (24 - (i % 4) * 8);

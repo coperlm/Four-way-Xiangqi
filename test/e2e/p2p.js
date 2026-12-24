@@ -137,6 +137,12 @@ const listen = server => new Promise(r => server.listen(0, '127.0.0.1', () => r(
     const b = await newPage(`${BASE}?room=${room}`);
     t('[P2P] 两名玩家经真实 WebRTC 入座', await host.wait('window.onlineSession.participants.filter(p => p.id).length === 3', 45000),
       await host.eval('JSON.stringify(window.onlineSession.participants.map(p => !!p.id))'));
+    // 身份签名绑定连接的 DTLS 证书指纹：取不到时会静默退化，这里用真实 WebRTC 核对
+    const prints = async (p, peer) => JSON.parse(await p.eval(
+        `JSON.stringify(window.onlineSession._fingerprints(${JSON.stringify(await peer.eval('window.onlineSession.selfId'))}))`));
+    const fromHost = await prints(host, a), fromGuest = await prints(a, host);
+    t('[P2P] 两端看到的证书指纹互为镜像且非空', fromHost.every(Boolean) && fromHost[0] === fromGuest[1] && fromHost[1] === fromGuest[0],
+      JSON.stringify({ fromHost, fromGuest }));
     await host.eval('window.onlineSession.startMatch()');
     t('[P2P] 开局同步到各端', await a.wait('window.gameEngine.gameState.gamePhase === "playing" && window.onlineSession.myColors.length')
       && await b.wait('window.gameEngine.gameState.gamePhase === "playing" && window.onlineSession.myColors.length'));

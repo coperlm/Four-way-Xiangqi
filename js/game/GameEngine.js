@@ -182,7 +182,10 @@ class GameEngine {
         this.turnStartedAt = Date.now() - elapsed;
         // 本地读档后，下一局与规则界面沿用存档里的规则
         if (this.session && !this.online) {
-            this.session.settings = Object.assign({}, this.gameState.rules);
+            const rules = this.gameState.rules;
+            // 混战的胜利条件是固定值，不能带进下一局的组队设置
+            this.session.settings = Object.assign({}, rules,
+                rules.mode === Config.MODES.FFA && { victory: Config.DEFAULT_RULES.victory });
             this.session._syncSettingsUI();
         }
         this.boardRenderer.reset();

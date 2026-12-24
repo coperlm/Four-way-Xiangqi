@@ -8,7 +8,7 @@
  *   页面 → __cdpSend(binding) → 驱动 → 其它页面 window.__t.*
  * 每次页面加载生成一个新的 selfId（与真实 Trystero 一致）。
  */
-var Trystero = (function () {
+var Trystero = Object.assign({}, Trystero, (function () {
   const selfId = 'peer-' + Math.random().toString(36).slice(2, 10);
   const rooms = {};
 
@@ -19,7 +19,8 @@ var Trystero = (function () {
     rooms[roomId] = r;
     const room = {
       selfId,
-      getPeers() { const o = {}; r.peers.forEach(id => { o[id] = true; }); return o; },
+      // 模拟传输没有 DTLS 证书，指纹为空
+      getPeers() { const o = {}; r.peers.forEach(id => { o[id] = {}; }); return o; },
       makeAction(name) {
         const act = {
           onMessage: null,
@@ -49,4 +50,4 @@ var Trystero = (function () {
   };
 
   return { selfId, joinRoom: (config, roomId) => makeRoom(roomId) };
-})();
+})());

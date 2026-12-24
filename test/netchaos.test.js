@@ -3,7 +3,7 @@
  * 运行: node test/netchaos.test.js      SEED=123 可换一组随机序列
  */
 const S = require('./_sim');
-const { OnlineSession, client, table, kill, reload, leaveAll, advance, settle, makeRng, sig, invariant, quietMove, legalMoves, t, run, net, store } = S;
+const { OnlineSession, client, table, kill, reload, leaveAll, advance, settle, makeRng, sig, invariant, quietMove, legalMoves, t, run, net, store, Protocol } = S;
 const { OFFLINE_SKIP_MS: SKIP, ONLINE_FAILOVER_MS: FAILOVER, ONLINE_FAILOVER_STEP_MS: STEP } = OnlineSession;
 
 Utils.confirmModal = () => Promise.resolve(true);
@@ -222,17 +222,37 @@ run('联机混沌测试', async () => {
     await leaveAll([host, twin]);
   }
 
-  // ===== 一个连接换 token 只能占一个座位 =====
+  // ===== 一个连接换密钥也只能占一个座位 =====
   {
     const { host, guests } = await table(2, { start: false });
     const [blue] = guests;
     for (let i = 0; i < 6; i++) {
-      blue.session.token = 'other-token-' + i;
+      blue.session.token = Protocol.randomKey();
+      blue.session.pub = blue.session._id.publicKey(blue.session.token);
+      blue.session._authSent.clear();
       blue.session._sendHello();
       await settle();
     }
-    t('换 token 不新增座位', host.session.participants.length === 2, host.session.participants.length);
+    t('换密钥不新增座位', host.session.participants.length === 2, host.session.participants.length);
     await leaveAll([host, blue]);
+  }
+
+  // ===== 房主掉线时唯一的另一名玩家刷新：仍能接任 =====
+  {
+    const { host, guests, all } = await table(3);
+    const [blue, green] = guests;
+    await play(all);
+    kill(host);
+    await settle();
+    await advance(5000);
+    const again = reload(blue);
+    await settle(20);
+    await advance(FAILOVER + STEP * 2 + 500);
+    await settle(30);
+    const room = [again, green];
+    t('刷新过的玩家仍被看作在场，有人接任', hostsOf(room).length === 1 && green.session.isHost, hostsOf(room).map(c => c.name).join());
+    t('两端局面一致且刷新者认回座位', synced(room) && again.session.myColors.join() === '1', again.session.myColors.join());
+    await leaveAll(room);
   }
 
   // ===== 观战者断线期间房主刷新两次：最终重新加入跟上 =====
@@ -570,6 +590,50 @@ run('联机混沌测试', async () => {
     await settle();
     t('房主离开即关闭求和框', closed > 0);
     await leaveAll(guests);
+  }
+
+  // ===== 让位目标与部分玩家不通：之后接任的人在原房主可达时照样让位 =====
+  {
+    const { host, guests, all } = await table(4);
+    const [blue, green, black] = guests;
+    const watcher = client('yield-watcher');
+    watcher.session.join(host.session.roomId);
+    await settle();
+    guests.forEach(g => net.__cut(host.session.selfId, g.session.selfId));
+    await settle();
+    await advance(FAILOVER + 500);
+    await settle(20);
+    t('断开侧选出临时房主', blue.session.isHost);
+    net.__heal(host.session.selfId, blue.session.selfId);
+    await settle(30);
+    await advance(FAILOVER + STEP + 500);
+    await settle(30);
+    t('仍连不上原房主的一侧另选房主', !blue.session.isHost && green.session.isHost, hostsOf(all).map(c => c.name).join());
+    [green, black].forEach(g => net.__heal(host.session.selfId, g.session.selfId));
+    await settle(30);
+    await advance(FAILOVER);
+    await settle(30);
+    t('链路补齐后只剩原房主', hostsOf(all).length === 1 && host.session.isHost, hostsOf(all).map(c => c.name).join());
+    await play(all);
+    t('让位链路走完后各端一致', synced([...all, watcher]) && host.gs.moveHistory.length === 1);
+    await leaveAll([...all, watcher]);
+  }
+
+  // ===== 房主又开一个标签页：旧页让出房间，记录留给新页 =====
+  {
+    const { host, guests, all } = await table(2);
+    const [blue] = guests;
+    await play(all);
+    const second = client(host.name);
+    second.session.resumeIfAny();
+    await settle(30);
+    t('只有新页面是房主', second.session.isHost && !host.session.active && blue.session.hostId === second.session.selfId);
+    await advance(FAILOVER * 2);
+    await settle(30);
+    await play([second, blue]);
+    t('两端继续同步', hostsOf([second, blue]).length === 1 && synced([second, blue]) && second.gs.moveHistory.length === 2);
+    t('房间记录仍归新页面', JSON.parse(store.get('room_' + second.name)).isHost === true);
+    await leaveAll([second, blue]);
   }
 
   // ===== 随机 churn：掉线 / 重连 / 时钟推进，局面始终一致 =====

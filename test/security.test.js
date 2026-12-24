@@ -16,10 +16,16 @@ function intruder(code) {
     actions[name] = room.makeAction(name);
     actions[name].onMessage = (data, ctx) => inbox.push({ name, data, from: ctx.peerId });
   }
-  return { room, inbox, send: (name, data, target) => actions[name].send(data, target ? { target } : undefined) };
+  const send = (name, data, target) => actions[name] && actions[name].send(data, target ? { target } : undefined);
+  const auth = room.makeAction('auth');
+  const secret = Protocol.randomKey();
+  const id = Protocol.identity(Trystero);
+  const pub = id.publicKey(secret);
+  /** 用自己的密钥向某个成员出示身份（与应用的签名内容一致；内存传输没有证书指纹） */
+  const prove = target => auth.send({ pub, sig: id.sign(secret, `id|${code}|${room.selfId}|${target}||`) }, { target });
+  auth.onMessage = (data, ctx) => inbox.push({ name: 'auth', data, from: ctx.peerId });
+  return { room, inbox, send, prove, key: Protocol.seatKey(pub), pub };
 }
-
-const H = 'a'.repeat(64);
 
 run('联机安全测试', async () => {
   // ===== 非房主伪造房主消息：一律无效 =====
@@ -36,9 +42,11 @@ run('联机安全测试', async () => {
     x.send('state', { ...state, term: 99, seq: 9e15, game: { ...host.gs.serialize(), phase: 'finished' } });
     x.send('draw', { type: 'offer', id: 1, name: 'x', by: '0'.repeat(24) });
     x.send('notice', { text: '假通知' });
-    x.send('yield', { to: x.room.selfId });
-    x.send('roster', { ...roster, term: 99, hostKey: '1'.repeat(24), claim: null });
-    x.send('roster', { ...roster, term: 99, claim: { key: roster.seats[1].key, secret: 'guess' } });
+    x.send('yield', { to: x.room.selfId, key: x.key });
+    x.prove(a.session.selfId);
+    x.prove(b.session.selfId);
+    x.send('roster', { ...roster, term: 99 });                  // 冒称原房主身份
+    x.send('roster', { ...roster, term: 99, hostKey: x.key });  // 用自己的身份自立
     await settle(20);
     t('踢人/动作/快照/让位/名册伪造全部无效', [sig(host), sig(a), sig(b)].every((s, i) => s === before[i]));
     t('玩家仍认原房主', a.session.hostId === host.session.selfId && b.session.hostId === host.session.selfId);
@@ -52,17 +60,57 @@ run('联机安全测试', async () => {
     const { host, guests: [a], all } = await table(2);
     const x = intruder(host.session.roomId);
     await settle();
-    x.send('hello', { token: 'fresh', name: 'evil', commit: H, colors: [0, 1, 2, 3] }, host.session.selfId);
+    x.send('hello', { name: 'noproof' }, host.session.selfId);
+    await settle();
+    t('没证明身份的入座请求无效', host.session.participants.length === 2);
+    x.prove(host.session.selfId);
+    x.send('hello', { name: 'evil', colors: [0, 1, 2, 3] }, host.session.selfId);
     x.send('intent', { kind: 'move', from: [0, 6], to: [0, 5] }, host.session.selfId);
     await settle();
     t('自报颜色无效，不能走别人的子', host.gs.moveHistory.length === 0
       && host.session.participants.every(p => p.name !== 'evil' || p.colors.length === 0));
 
-    // 即便知道对方座位键（名册里公开），也冒充不了在线座位
-    x.send('hello', { token: a.session.key, name: 'evil2', commit: H }, host.session.selfId);
+    // 名册里公开的只有座位键：拿别人的公钥也签不出有效证明
+    const y = intruder(host.session.roomId);
     await settle();
-    t('公开的座位键不能当 token 用', host.session._byKey(a.session.key).id === a.session.selfId);
+    y.room.makeAction('auth').send({ pub: a.session.pub, sig: 'ab'.repeat(64) }, { target: host.session.selfId });
+    y.send('hello', { name: 'thief' }, host.session.selfId);
+    await settle();
+    t('冒充别人身份无效', host.session._byKey(a.session.key).id === a.session.selfId
+      && host.session.participants.every(p => p.name !== 'thief'));
+
+    // 对方发给我的真实证明，转给房主也不认（签名绑定了收发双方）
+    const proof = y.inbox.find(m => m.name === 'auth' && m.from === a.session.selfId).data;
+    y.room.makeAction('auth').send(proof, { target: host.session.selfId });
+    y.send('hello', { name: 'replayer' }, host.session.selfId);
+    await settle();
+    t('转发别人的身份证明无效', host.session.participants.every(p => p.name !== 'replayer'));
     await leaveAll(all);
+  }
+
+  // ===== 邀请链接锁定房主：抢先应答的成员骗不了新人 =====
+  {
+    const { host, all } = await table(2, { start: false });
+    const x = intruder(host.session.roomId);
+    await settle();
+    const copy = x.inbox.find(m => m.name === 'roster').data;
+    const guest = client('pinned');
+    global.location = { search: host.session.inviteQuery(), pathname: '/' };
+    global.history = { replaceState() { global.location.search = ''; } };
+    net.drop = m => m.name === 'roster' && m.from === host.session.selfId && m.to === guest.session.selfId;
+    guest.session.autoJoinFromUrl();
+    await settle();
+    x.prove(guest.session.selfId);
+    x.send('roster', { ...copy, hostKey: x.key }, guest.session.selfId);
+    await settle();
+    t('链接指定房主时不认别人', guest.session.hostId === null && !guest.session.roster);
+    net.drop = null;
+    host.session._sendRoster();
+    await settle();
+    t('真房主的名册到达后正常入座', guest.session.hostId === host.session.selfId);
+    delete global.location;
+    delete global.history;
+    await leaveAll([...all, guest]);
   }
 
   // ===== 畸形消息：不崩溃、不卡死、不改变局面 =====
@@ -70,12 +118,13 @@ run('联机安全测试', async () => {
     const { host, guests: [a], all } = await table(2);
     const x = intruder(host.session.roomId);
     await settle();
-    x.send('hello', { token: 'bad', name: 'n', commit: H }, host.session.selfId);
+    x.prove(host.session.selfId);
+    x.send('hello', { name: 'n' }, host.session.selfId);
     await settle();
     const before = sig(host);
     const junk = [null, 1, 'x', [], {}, { kind: 'move' }, { kind: 'move', from: [0, 6], to: [8, 6.5] },
       { kind: 'move', from: [0, 6.0001], to: [0, 5] }, { kind: 'move', from: ['0', 6], to: [0, 5] },
-      { kind: 'draw-answer', id: -1, accept: 'yes' }, { token: {}, name: 1 }, { token: 't', name: 'n', commit: 'z' }];
+      { kind: 'draw-answer', id: -1, accept: 'yes' }, { name: 1 }, { pub: 'zz', sig: {} }];
     for (const data of junk) {
       for (const name of ['intent', 'hello', 'chat', 'roster', 'state', 'update', 'draw', 'notice']) x.send(name, data);
     }
@@ -119,13 +168,15 @@ run('联机安全测试', async () => {
     const x = intruder(host.session.roomId);
     await settle();
     const before = host.session.participants.length;
-    for (let i = 0; i < 40; i++) x.send('hello', { token: 'spam' + i, name: 'x'.repeat(60) + '\u202e', commit: H }, host.session.selfId);
+    x.prove(host.session.selfId);
+    for (let i = 0; i < 40; i++) x.send('hello', { name: 'x'.repeat(60) + '\u202e' }, host.session.selfId);
     await settle(20);
-    t('一个连接换 token 只占一个座位', host.session.participants.length === before + 1, host.session.participants.length);
+    t('一个连接只占一个座位', host.session.participants.length === before + 1, host.session.participants.length);
     for (let i = 0; i < 20; i++) {
       const extra = intruder(host.session.roomId);
       await settle();
-      extra.send('hello', { token: 'many' + i, name: 'x'.repeat(60) + '\u202e', commit: H }, host.session.selfId);
+      extra.prove(host.session.selfId);
+      extra.send('hello', { name: 'x'.repeat(60) + '\u202e' }, host.session.selfId);
     }
     await settle(20);
     t('座位数有上限', host.session.participants.length === Protocol.MAX_PARTICIPANTS);

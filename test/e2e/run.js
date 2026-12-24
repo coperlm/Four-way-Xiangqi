@@ -14,7 +14,12 @@ const { createServer } = require('../../server.js');
 
 const CHROME = process.env.CHROME || '/usr/bin/chromium';
 const VENDOR = 'vendor/trystero.nostr.iife.js';
-const TRANSPORT = fs.readFileSync(path.join(__dirname, 'transport.js'));
+// 只换掉传输：身份签名用的 schnorr 仍是随站点发布的那份
+const TRANSPORT = Buffer.concat([
+  fs.readFileSync(path.join(__dirname, '..', '..', 'vendor/trystero.nostr.iife.js')),
+  Buffer.from('\n'),
+  fs.readFileSync(path.join(__dirname, 'transport.js'))
+]);
 
 let pass = 0, fail = 0; const failures = [];
 const t = (name, cond, extra) => { if (cond) pass++; else { fail++; failures.push(name + (extra !== undefined ? '  -> ' + extra : '')); } };
@@ -328,6 +333,10 @@ class CDP {
       await host.reload();
       t('[联机] 房主刷新后仍是房主、局面原样', await host.wait('window.onlineSession.isHost && window.gameEngine.gameState.moveHistory.length === 2') && await converge(all), await host.eval(STATE));
       t('[联机] 玩家认回房主', await guests[0].wait('window.onlineSession.seatList().every(s => s.online)'));
+
+      // 邀请链接带房主指纹；进房后地址栏里的参数被去掉
+      t('[联机] 邀请链接带房主指纹', /^\?room=[a-z0-9]{8}&h=[0-9a-f]{24}$/.test(await host.eval('window.onlineSession.inviteQuery()')));
+      t('[联机] 进房后地址栏不留邀请参数', (await guests[0].eval('location.search')) === '');
 
       // 恶意成员：踢人/快照伪造无效
       await byColor[2].eval(`(() => { const s = window.onlineSession; s.actKick.send({}); s.actState.send({ term: 99, seq: 9e15, gameId: s.gameId, startedAt: null, elapsed: 0, game: Object.assign(window.gameEngine.gameState.serialize(), { phase: 'finished' }) }); })()`);

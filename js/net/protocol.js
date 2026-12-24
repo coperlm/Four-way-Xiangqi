@@ -8,12 +8,13 @@
 //   notice  房主→全体/单人  提示文字
 //   kick    房主→单人
 //   yield   房主→全体      让位给另一个房主
-//   hello   玩家→房主      身份 token、昵称、接任承诺值
+//   auth    任意→任意      连上时各自证明身份（公钥 + 签名）
+//   hello   玩家→房主      昵称（入座请求）
 //   intent  玩家→房主      走子 / 悔棋 / 认输 / 求和 / 重同步请求
 //   chat    任意→全体
 //
-// 身份：token 只定向发给房主；名册里只公开 seatKey(token)。
-// 换房主：每个座位登记 commit = H(secret)；接任者/返场房主公开 secret 证明自己就是该座位。
+// 身份：每个浏览器一对 schnorr 密钥，私钥从不上网。签名绑定房间号与收发双方的连接 ID，转发无效。
+// 座位键 = H(公钥)；名册只有房主本人（名册里的 hostKey）发来的才算数。
 const Protocol = (() => {
     const sha = typeof module !== 'undefined' && module.exports ? require('../utils/sha256.js') : sha256Hex;
 
@@ -40,15 +41,12 @@ const Protocol = (() => {
             default: return false;
         }
     };
-    const seat = s => obj(s) && hex(s.key, 24) && hex(s.commit, 64) && str(s.name, 64) && colors(s.colors)
+    const seat = s => obj(s) && hex(s.key, 24) && str(s.name, 64) && colors(s.colors)
         && typeof s.online === 'boolean' && (s.peerId === null || str(s.peerId, 64));
-    const MAX_CLAIMS = 3;
     const MAX_BANNED = 64;
-    const claim = c => c === null || (obj(c) && hex(c.key, 24) && Array.isArray(c.secrets)
-        && c.secrets.length <= MAX_CLAIMS && c.secrets.every(s => str(s, 64)));
 
     const valid = {
-        roster: d => obj(d) && uint(d.term) && hex(d.hostKey, 24) && claim(d.claim) && typeof d.started === 'boolean'
+        roster: d => obj(d) && uint(d.term) && hex(d.hostKey, 24) && uint(d.since) && typeof d.started === 'boolean'
             && obj(d.settings) && Array.isArray(d.seats) && d.seats.length <= MAX_PARTICIPANTS && d.seats.every(seat)
             && typeof d.isolated === 'boolean' && typeof d.tentative === 'boolean'
             && Array.isArray(d.banned) && d.banned.length <= MAX_BANNED
@@ -60,8 +58,9 @@ const Protocol = (() => {
         draw: d => obj(d) && uint(d.id) && (d.type === 'void' || (d.type === 'offer' && str(d.name, 64) && hex(d.by, 24))),
         notice: d => obj(d) && str(d.text, MAX_NOTICE),
         kick: d => obj(d),
-        yield: d => obj(d) && str(d.to, 64),
-        hello: d => obj(d) && typeof d.token === 'string' && /^[\w-]{1,64}$/.test(d.token) && str(d.name, 64) && hex(d.commit, 64),
+        yield: d => obj(d) && str(d.to, 64) && hex(d.key, 24),
+        auth: d => obj(d) && hex(d.pub, 64) && hex(d.sig, 128),
+        hello: d => obj(d) && str(d.name, 64),
         intent: d => {
             if (!obj(d)) return false;
             switch (d.kind) {
@@ -90,11 +89,28 @@ const Protocol = (() => {
         return out;
     };
 
+    /** 新的身份私钥（32 字节十六进制） */
+    const randomKey = () => Array.from(globalThis.crypto.getRandomValues(new Uint8Array(32)),
+        b => b.toString(16).padStart(2, '0')).join('');
+
+    /** lib 是联机库导出的 { schnorr, hashes, etc }（首次联机时才加载） */
+    const identity = ({ schnorr, hashes, etc }) => {
+        const digest = data => etc.hexToBytes(sha(data));
+        hashes.sha256 = digest;   // 同步签名/验签需要：消息处理必须保持收到的顺序
+        return {
+            publicKey: secret => etc.bytesToHex(schnorr.getPublicKey(etc.hexToBytes(secret))),
+            sign: (secret, text) => etc.bytesToHex(schnorr.sign(digest(text), etc.hexToBytes(secret))),
+            verify: (pub, text, sig) => {
+                try { return schnorr.verify(etc.hexToBytes(sig), digest(text), etc.hexToBytes(pub)); } catch (e) { return false; }
+            }
+        };
+    };
+
     return {
-        MAX_PARTICIPANTS, MAX_NAME, MAX_CHAT, MAX_NOTICE, MAX_RECEIVE_BYTES, MAX_CLAIMS, MAX_BANNED,
-        valid, clean, randomId,
-        seatKey: token => sha('seat|' + token).slice(0, 24),
-        commitOf: secret => sha('succ|' + secret)
+        MAX_PARTICIPANTS, MAX_NAME, MAX_CHAT, MAX_NOTICE, MAX_RECEIVE_BYTES, MAX_BANNED,
+        valid, clean, randomId, randomKey, identity,
+        isKey: s => hex(s, 64),
+        seatKey: pub => sha('seat|' + pub).slice(0, 24)
     };
 })();
 

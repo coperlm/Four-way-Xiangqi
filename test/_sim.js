@@ -183,6 +183,9 @@ function makeTransport() {
   return api;
 }
 const net = makeTransport();
+// 身份签名用随站点发布的那份 schnorr，只把传输换成内存版
+const vendor = new Function(`${require('fs').readFileSync(path.join(ROOT, 'vendor/trystero.nostr.iife.js'), 'utf8')}\nreturn Trystero;`)();
+Object.assign(net, { schnorr: vendor.schnorr, hashes: vendor.hashes, etc: vendor.etc });
 global.Trystero = net;
 
 // ---- 客户端 ----
@@ -319,6 +322,8 @@ function report(title) {
 
 /** 运行异步用例体并汇总 */
 function run(title, body) {
+  // 某个 await 永远不返回时 Node 会直接退出：默认按失败算，report() 正常结束时改写
+  process.exitCode = 1;
   // 先让事件循环转一圈：unhandledRejection 要等微任务清空后才会触发
   body().catch(e => { errors.push(e); }).then(drain).then(() => report(title));
 }

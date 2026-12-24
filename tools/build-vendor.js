@@ -41,7 +41,13 @@ if (stale.length) {
 
 const result = require(path.join(ROOT, 'node_modules/esbuild')).buildSync({
   absWorkingDir: ROOT,
-  entryPoints: ['node_modules/trystero/dist/index.mjs'],
+  // 联机库之外再导出 schnorr：应用用它做身份签名（trystero 本来就打包了同一份实现）
+  stdin: {
+    contents: "export * from './node_modules/trystero/dist/index.mjs';\n"
+      + "export { schnorr, hashes, etc } from '@noble/secp256k1';\n",
+    resolveDir: ROOT,
+    sourcefile: 'entry.mjs'
+  },
   bundle: true,
   format: 'iife',
   globalName: 'Trystero',
@@ -54,6 +60,7 @@ const result = require(path.join(ROOT, 'node_modules/esbuild')).buildSync({
 /** 文件头：实际打进产物的每个包的版本与版权行 + MIT 许可全文 */
 function banner() {
   const dirs = [...new Set(Object.keys(result.metafile.inputs)
+    .filter(file => file.includes('node_modules/'))
     .map(file => file.match(/^.*node_modules\/(?:@[^/]+\/)?[^/]+/)[0]))].sort();
   let permission = '';
   const packages = dirs.map(dir => {
@@ -81,7 +88,7 @@ function banner() {
 const code = result.outputFiles[0].text;
 // 压缩只改局部变量名，导出名与配置项属性名仍在
 const api = new Function(`${code}\nreturn Trystero;`)();
-const missing = ['joinRoom', 'selfId'].filter(name => !api[name])
+const missing = ['joinRoom', 'selfId', 'schnorr', 'hashes', 'etc'].filter(name => !api[name])
   .concat(['turnConfig', 'onJoinError'].filter(name => !code.includes(name)));
 if (missing.length) {
   console.error(`[build-vendor] ✗ 产物里没找到：${missing.join(', ')}`

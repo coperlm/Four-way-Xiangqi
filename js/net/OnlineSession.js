@@ -41,11 +41,14 @@ class OnlineSession {
         this.hostId = null;
         this.hostKey = null;
         this.key = null;              // 本端座位键
-        this.secret = null;           // 接任凭证（见 protocol.js）
-        this.claim = null;            // 房主：本任期公开的换房主凭证
-        this._unacked = [];           // 房主：还没有在座玩家确认过新承诺值前的旧凭证
-        this._takeoverSecret = null;  // 接任时公开的凭证：原房主手里只有它的承诺值，须一直保留
+        this.pub = null;              // 本端身份公钥
+        this.since = 0;               // 房主：本页面开始当房主的时刻（区分同一身份的新旧页面）
+        this._id = null;              // 签名/验签（见 protocol.js）
+        this._proven = new Map();     // 连接 ID → 该连接证明过的座位键
+        this._authSent = new Set();   // 已向哪些连接出示过身份
+        this._pin = null;             // 玩家：首次认房主的依据 { hostKey, seatKeys }
         this._previousHostId = null;  // 接任者：原房主的连接 ID（直到对方认账）
+        this._previousHostKey = null; // 接任者：原房主的座位键
         this.term = 0;                // 房主任期
         this.seq = 0;                 // 房主：已广播的动作序号
         this.gameId = null;
@@ -68,7 +71,7 @@ class OnlineSession {
         this._greeted = null;
         this._lastSeq = 0;
         this._resyncPending = false;
-        this._joinIssue = null;       // null | 'no-host' | 'connect-failed'
+        this._joinIssue = null;       // null | 'no-host' | 'connect-failed' | 'host-mismatch'
     }
 
     init() {
@@ -100,12 +103,13 @@ class OnlineSession {
         } else this._sendHello();
     }
 
+    /** 身份私钥（每个浏览器一个） */
     _loadToken() {
         try {
             let t = localStorage.getItem(this.TOKEN_KEY);
-            if (!t) { t = Net.Protocol.randomId(32); localStorage.setItem(this.TOKEN_KEY, t); }
+            if (!t || !Net.Protocol.isKey(t)) { t = Net.Protocol.randomKey(); localStorage.setItem(this.TOKEN_KEY, t); }
             return t;
-        } catch (e) { return Net.Protocol.randomId(32); }
+        } catch (e) { return Net.Protocol.randomKey(); }
     }
 
     _saveRecord() {
@@ -113,27 +117,34 @@ class OnlineSession {
         if (!this.isHost && !this.roster) {
             // 还没见到房主：别用空白状态覆盖同一房间的玩家记录（会把“已终局”抹掉）
             const old = this._loadRecord();
-            if (old && old.roomId === this.roomId && !old.isHost) return;
+            if (old && old.roomId === this.roomId && !old.isHost) {
+                // 只补记链接指定的房主：地址栏参数随后会被去掉
+                if (this._pin) this._writeRecord(Object.assign(old, { pin: this._pin }));
+                return;
+            }
         }
         const gs = this.gameEngine.gameState;
         const record = {
-            roomId: this.roomId, isHost: this.isHost, token: this.token, name: this.name,
-            secret: this.secret, settings: this.settings, savedAt: Date.now(),
+            roomId: this.roomId, isHost: this.isHost, name: this.name,
+            settings: this.settings, savedAt: Date.now(),
             finished: this.started && gs.gamePhase === 'finished'
         };
-        if (this.isHost) {
+        if (!this.isHost) record.pin = this._currentPin();
+        else {
             Object.assign(record, {
-                unacked: this._unacked,
-                takeover: this._takeoverSecret,
-                previousHostId: this._previousHostId,
+                previousHostId: this._previousHostId, previousHostKey: this._previousHostKey,
                 term: this.term, seq: this.seq, gameId: this.gameId, started: this.started,
                 banned: [...this.banned],
-                seats: this.participants.map(p => ({ key: p.key, commit: p.commit, name: p.name, colors: p.colors })),
+                seats: this.participants.map(p => ({ key: p.key, name: p.name, colors: p.colors })),
                 game: this.started ? gs.serialize() : null,
                 startedAt: this.gameEngine.gameStartTime,
                 turnStartedAt: this.gameEngine.turnStartedAt
             });
         }
+        this._writeRecord(record);
+    }
+
+    _writeRecord(record) {
         try { localStorage.setItem(this.RECORD_KEY, JSON.stringify(record)); } catch (e) { /* 存储不可用 */ }
     }
 
@@ -148,11 +159,42 @@ class OnlineSession {
     // ================= 进出房间 =================
     _validCode(c) { return /^[a-z0-9]{3,8}$/i.test(c || ''); }
 
+    _urlParam(name) {
+        try { return new URLSearchParams(location.search).get(name); } catch (e) { return null; }
+    }
+
     _urlRoom() {
-        try {
-            const room = new URLSearchParams(location.search).get('room');
-            return room && this._validCode(room) ? room.toLowerCase() : null;
-        } catch (e) { return null; }
+        const room = this._urlParam('room');
+        return room && this._validCode(room) ? room.toLowerCase() : null;
+    }
+
+    /** 邀请链接里带的房主座位键：只认这位房主 */
+    _linkPin() {
+        const hostKey = this._urlParam('h');
+        return /^[0-9a-f]{24}$/.test(hostKey || '') ? { hostKey, seatKeys: [] } : null;
+    }
+
+    /** 进房后把邀请参数从地址栏拿掉，否则以后刷新会被旧链接带回去 */
+    _dropInviteFromUrl() {
+        if (this._urlRoom()) history.replaceState(null, '', location.pathname);
+    }
+
+    /** 邀请链接的查询串 */
+    inviteQuery() {
+        const hostKey = this.isHost ? this.key : this.hostKey;
+        return `?room=${this.roomId}${hostKey ? `&h=${hostKey}` : ''}`;
+    }
+
+    _currentPin() {
+        if (!this.roster) return this._pin;
+        const { hostKey, seats } = this.roster;
+        return { hostKey, seatKeys: seats.filter(s => s.colors.length).map(s => s.key) };
+    }
+
+    /** 尚未认定房主时：链接/上次记录指定的房主，或那一局的在座玩家（可能已接任） */
+    _trustsFirst(d) {
+        const pin = this._pin;
+        return !pin || d.hostKey === pin.hostKey || pin.seatKeys.includes(d.hostKey);
     }
 
     /** 页面加载时：有近期的房间记录则续上。邀请链接指向别的房间时以链接为准。 */
@@ -164,7 +206,9 @@ class OnlineSession {
         const invited = this._urlRoom();
         if (invited && invited !== rec.roomId) return false;
         this.settings = Object.assign({}, Config.DEFAULT_RULES, rec.settings || {});
-        this.token = rec.token || this._loadToken();
+        const linked = !rec.isHost && this._linkPin();
+        // 刚点开的链接指定的房主优先，上次记录里认识的人仍然可信
+        if (linked) rec.pin = { hostKey: linked.hostKey, seatKeys: rec.pin ? [rec.pin.hostKey, ...rec.pin.seatKeys] : [] };
         this._open(rec.roomId, !!rec.isHost, rec);
         return true;
     }
@@ -172,7 +216,7 @@ class OnlineSession {
     autoJoinFromUrl() {
         const room = this._urlRoom();
         if (!room) return false;
-        this._open(room, false);
+        this._open(room, false, { pin: this._linkPin() });
         return true;
     }
 
@@ -192,7 +236,12 @@ class OnlineSession {
 
     retryConnect() {
         if (!this.active || this.isHost) return;
-        this._open(this.roomId, false);
+        this._rejoin();
+    }
+
+    /** 以玩家身份重新进当前房间，沿用对房主的认定 */
+    _rejoin() {
+        this._open(this.roomId, false, { pin: this._currentPin() });
     }
 
     /** 联机库首次使用时才加载（本地对局不用下载它） */
@@ -242,8 +291,6 @@ class OnlineSession {
         const ge = this.gameEngine;
         this.roomId = roomId;
         this.token = this.token || this._loadToken();
-        this.key = P.seatKey(this.token);
-        this.secret = P.randomId(32);
         this.name = P.clean(this.view.typedName(), P.MAX_NAME) || P.clean(record && record.name, P.MAX_NAME)
             || this.name || P.randomId(6);
 
@@ -262,17 +309,21 @@ class OnlineSession {
         this.active = true;
         this.isHost = isHost;
         this.selfId = this.room.selfId || Trystero.selfId;
+        this._id = P.identity(Trystero);
+        this.pub = this._id.publicKey(this.token);
+        this.key = P.seatKey(this.pub);
+        this._pin = (!isHost && record && record.pin) || null;
         this._bindRoom();
         ge.resetToReady();   // 离开本地局面（本地存档保留在存储里）
         this.view.clearChat();
 
         if (isHost) this._initHost(record);
         else {
-            if (record && record.secret) this.secret = record.secret;
             this.view.setStatus(`正在加入房间「${roomId}」…`, 'ok');
             this._startHostWait();
         }
         this._saveRecord();
+        this._dropInviteFromUrl();
         this._refresh();
         const ui = window.gameInterface;
         if (ui) {
@@ -289,24 +340,24 @@ class OnlineSession {
         this.hostId = this.selfId;
         this.hostKey = this.key;
         this.term = 1;
-        const me = { key: this.key, commit: P.commitOf(this.secret), id: this.selfId, name: this.name, colors: [] };
+        this.since = Date.now();
+        const me = { key: this.key, id: this.selfId, name: this.name, colors: [] };
         this.participants = [me];
         if (!record) {
             this._readSettingsFromUI();
             this.view.setStatus(`已创建房间「${this.roomId}」。点“复制邀请链接”发给朋友即可加入。`, 'ok');
             return;
         }
-        // 返场房主：公开上次登记的凭证，让仍在房间里的玩家认回自己
+        // 返场房主：身份密钥没变，仍在房间里的玩家凭签名认回自己
         this.term = record.term || 1;
         this.seq = record.seq || 0;
         this._tentative = false;
-        this._takeoverSecret = record.takeover || null;
         this._previousHostId = record.previousHostId || null;
-        this._publishClaim([...(record.unacked || []), record.secret]);
+        this._previousHostKey = record.previousHostKey || null;
         this.banned = new Set(record.banned || []);
         for (const seat of record.seats || []) {
             if (seat.key === this.key) me.colors = seat.colors || [];
-            else this.participants.push({ key: seat.key, commit: seat.commit, id: null, name: seat.name, colors: seat.colors || [] });
+            else this.participants.push({ key: seat.key, id: null, name: seat.name, colors: seat.colors || [] });
         }
         if (record.started && record.game) {
             try {
@@ -338,9 +389,9 @@ class OnlineSession {
                 }
             };
         };
-        /** 只接受当前房主发来的消息 */
+        /** 只接受当前房主发来的消息（连接 ID 由对端自报，还要核对它证明过的身份） */
         const fromHost = handler => function (data, peerId) {
-            if (!this.isHost && peerId === this.hostId) handler.call(this, data);
+            if (!this.isHost && peerId === this.hostId && this._proven.get(peerId) === this.hostKey) handler.call(this, data);
         };
         this.actRoster = bind('roster', this._onRoster);
         this.actState = bind('state', fromHost(this._onState));
@@ -349,6 +400,7 @@ class OnlineSession {
         this.actNotice = bind('notice', fromHost(d => this.view.notify(Net.Protocol.clean(d.text, Net.Protocol.MAX_NOTICE))));
         this.actKick = bind('kick', fromHost(this._onKick));
         this.actYield = bind('yield', fromHost(this._onYield));
+        this.actAuth = bind('auth', this._onAuth);
         this.actHello = bind('hello', this._onHello);
         this.actIntent = bind('intent', this._onIntent);
         this.actChat = bind('chat', this._onChat);
@@ -371,17 +423,62 @@ class OnlineSession {
         return room;
     }
 
+    // ================= 身份 =================
+    /** 该连接的 DTLS 证书指纹 [本端, 对端]：签名绑定它，换一条连接重放即失效 */
+    _fingerprints(peerId) {
+        const pc = this.room.getPeers()[peerId];
+        const of = d => (d && /a=fingerprint:(\S+ \S+)/.exec(d.sdp) || [])[1] || '';
+        return [of(pc.localDescription), of(pc.remoteDescription)];
+    }
+
+    _authText(from, to, fromPrint, toPrint) { return `id|${this.roomId}|${from}|${to}|${fromPrint}|${toPrint}`; }
+
+    /** 向对端出示身份（每条连接一次，须先于发给它的名册/入座请求） */
+    _authTo(peerId) {
+        if (this._authSent.has(peerId) || !this._connectedPeers().has(peerId)) return;
+        this._authSent.add(peerId);
+        const [mine, theirs] = this._fingerprints(peerId);
+        const sig = this._id.sign(this.token, this._authText(this.selfId, peerId, mine, theirs));
+        this.actAuth.send({ pub: this.pub, sig }, { target: peerId });
+    }
+
+    _onAuth(d, peerId) {
+        if (this._proven.has(peerId) || !this._connectedPeers().has(peerId)) return;   // 一条连接只认一个身份
+        const [mine, theirs] = this._fingerprints(peerId);
+        if (this._id.verify(d.pub, this._authText(peerId, this.selfId, theirs, mine), d.sig)) {
+            this._proven.set(peerId, Net.Protocol.seatKey(d.pub));
+        }
+    }
+
+    /** 身份只对一条连接有效 */
+    _forgetPeer(peerId) {
+        this._proven.delete(peerId);
+        this._authSent.delete(peerId);
+    }
+
+    _connectedKeys() {
+        return new Set([...this._connectedPeers()].map(id => this._proven.get(id)).filter(Boolean));
+    }
+
     async leave() {
-        this._openSeq++;
-        const room = this._teardown();
-        const closed = room ? this._close(room, this.roomId) : null;
+        const closed = this._exit();
         this._clearRecord();
+        await closed;
+    }
+
+    /** 退出当前房间并复位界面；房间记录的去留由调用方决定 */
+    _exit() {
+        this._openSeq++;
+        const roomId = this.roomId;
+        const room = this._teardown();
+        const closed = room ? this._close(room, roomId) : null;
+        this._dropInviteFromUrl();
         this.gameEngine.resetToReady();
         this.view.clearChat();
         this.view.render();
         this.view.setStatus('未联机');
         if (window.gameInterface) window.gameInterface.updateOnlinePanel();
-        await closed;
+        return closed;
     }
 
     // ================= 查询 =================
@@ -395,7 +492,7 @@ class OnlineSession {
 
     _seats() {
         return this.participants.map(p => ({
-            key: p.key, commit: p.commit, name: p.name, colors: p.colors.slice(),
+            key: p.key, name: p.name, colors: p.colors.slice(),
             peerId: p.key === this.key ? this.selfId : p.id,
             online: p.key === this.key || !!p.id
         }));
@@ -474,6 +571,7 @@ class OnlineSession {
         if (!this.active) return { text: '' };
         if (!this.isHost && !this.roster) {
             if (!this._joinIssue) return { text: `正在连接房主…（房间号 ${this.roomId}）` };
+            if (this._joinIssue === 'host-mismatch') return { text: this._joinIssueText(), error: true };
             const what = this._joinIssue === 'no-host' ? '未找到房主' : '无法连接到房主';
             return { text: `${what}（房间号 ${this.roomId}）· 可点「重试连接」，或确认房间号与网络`, error: true };
         }
@@ -508,22 +606,24 @@ class OnlineSession {
 
     // ================= 连接事件 =================
     _onPeerJoin(peerId) {
-        // 房主主动发名册；对方据此认定房主后再把身份只发给房主
+        this._forgetPeer(peerId);
+        this._authTo(peerId);
+        // 房主主动发名册；对方据此认定房主后再请求入座
         if (this.isHost) this._sendRoster(peerId);
         else if (peerId === this.hostId) this._sendHello();   // 与房主的链路（重新）建立
     }
 
     _onPeerLeave(peerId) {
+        this._forgetPeer(peerId);
         if (this.isHost) {
             const p = this._byPeer(peerId);
             if (this.started && !this._connectedPeers().size) { this._isolated = true; this._reconnectedAt = null; }
             if (!p) {
-                for (const other of this.participants) if (other.pending && other.pending.id === peerId) other.pending = null;
+                for (const other of this.participants) if (other.pending === peerId) other.pending = null;
                 return;
             }
             // 同身份的另一个页面在排队：由它接管座位
-            p.id = p.pending ? p.pending.id : null;
-            if (p.pending) p.commit = p.pending.commit;
+            p.id = p.pending || null;
             p.pending = null;
             // 大厅里离开的人、以及离开的观战者不占座位
             if (!p.id && (!this.started || !p.colors.length)) this.participants = this.participants.filter(x => x !== p);
@@ -561,7 +661,7 @@ class OnlineSession {
 
     _onHostWaitTimeout() {
         if (!this.active || this.isHost || this.roster) return;
-        if (this._joinIssue === 'connect-failed') return;   // 已有更具体的提示
+        if (this._joinIssue) return;   // 已有更具体的提示
         this._joinIssue = 'no-host';
         Utils.showMessage('找不到房主：请检查房间号与网络', 'warning');
         this._refreshStatus();
@@ -569,6 +669,9 @@ class OnlineSession {
     }
 
     _joinIssueText() {
+        if (this._joinIssue === 'host-mismatch') {
+            return `房间 ${this.roomId} 里的房主和邀请链接不一致。请向当前房主要一个新链接，或离开后手动输入房间号加入。`;
+        }
         if (this._joinIssue === 'no-host') {
             return `找不到房主（房间号 ${this.roomId}）。请确认房主已创建房间并保持在线；若房间号无误，`
                 + '可能是双方网络无法直连——建议双方连接同一 Wi-Fi 后再点「重试连接」。';
@@ -585,8 +688,9 @@ class OnlineSession {
     // ================= 名册与换房主 =================
     _sendRoster(target) {
         if (!this.isHost || !this.room) return;
+        for (const id of target ? [target] : this._connectedPeers()) this._authTo(id);
         this.actRoster.send({
-            term: this.term, hostKey: this.key, claim: this.claim, started: this.started,
+            term: this.term, hostKey: this.key, since: this.since, started: this.started,
             settings: this.settings, seats: this._seats(), isolated: this._isStale(), tentative: this._tentative,
             banned: [...this.banned].slice(-Net.Protocol.MAX_BANNED)
         }, target ? { target } : undefined);
@@ -601,36 +705,42 @@ class OnlineSession {
     _sendHello() {
         if (this.isHost || !this.room || !this.hostId) return;
         this._greeted = this.hostId;
-        this.actHello.send({ token: this.token, name: this.name, commit: Net.Protocol.commitOf(this.secret) }, { target: this.hostId });
-    }
-
-    /** claim 是否与某个已登记座位的承诺值吻合 */
-    _claimMatches(claim, seats) {
-        const seat = claim && seats.find(s => s.key === claim.key);
-        return !!seat && claim.secrets.some(secret => Net.Protocol.commitOf(secret) === seat.commit);
-    }
-
-    /** 公开旧凭证以证明“我就是这个座位”；玩家确认前一直保留，连续刷新也认得回来 */
-    _publishClaim(secrets) {
-        this._unacked = secrets.filter(Boolean).slice(1 - Net.Protocol.MAX_CLAIMS);
-        const all = [...new Set([this._takeoverSecret, ...this._unacked].filter(Boolean))];
-        this.claim = all.length ? { key: this.key, secrets: all } : null;
+        this._authTo(this.hostId);
+        this.actHello.send({ name: this.name }, { target: this.hostId });
     }
 
     _onRoster(d, peerId) {
+        // 发送者必须证明过自己就是名册里写的房主
+        if (this._proven.get(peerId) !== d.hostKey) return;
         if (this.isHost) {
+            // 同一身份的较新页面接手了本房间：本页退出，两页共用的房间记录留给它
+            if (d.hostKey === this.key) {
+                if (d.since > this.since) {
+                    this._exit();
+                    this.view.setStatus('本房间已在另一个标签页中打开', 'error');
+                }
+                return;
+            }
             // 我接任过，而原房主的页面一直活着、局面没断过：只是我这边曾连不上它
-            const returned = peerId === this._previousHostId && !d.isolated;
-            // 我刚从刷新/失联中回来，期间别人凭在座凭证接任了（没人认账的接任不算：它手里的局面可能是旧的）
-            const superseded = this._isStale() && !d.tentative && d.term > this.term && !!d.claim
-                && d.claim.key !== this.key && this._claimMatches(d.claim, this.participants);
+            const returned = peerId === this._previousHostId && d.hostKey === this._previousHostKey && !d.isolated;
+            // 我刚从刷新/失联中回来，期间在座玩家接任了（没人认账的接任不算：它手里的局面可能是旧的）
+            const superseded = this._isStale() && !d.tentative && d.term > this.term && d.hostKey !== this.key
+                && this.participants.some(p => p.key === d.hostKey && p.colors.length);
             if (!returned && !superseded) return;
-            this.actYield.send({ to: peerId });   // 连同跟随我的玩家一起过去
+            this.actYield.send({ to: peerId, key: d.hostKey });   // 连同跟随我的玩家一起过去
             this._demote();
-        } else if (this.hostId && peerId !== this.hostId) {
-            // 原房主返场可直接认回；其他人接任须原房主确已离开且任期更新
-            const known = d.term >= this.term && !!this.roster && this._claimMatches(d.claim, this.roster.seats)
-                && (d.claim.key === this.hostKey || (this._hostGone && d.term > this.term));
+        } else if (!this.hostId) {
+            if (!this._trustsFirst(d)) {
+                this._joinIssue = 'host-mismatch';
+                this._refreshStatus();
+                this.view.render();
+                return;
+            }
+        } else if (peerId !== this.hostId || (this.hostKey && d.hostKey !== this.hostKey)) {
+            // 原房主返场可直接认回（认较新的页面）；其他人接任须原房主确已离开且任期更新
+            const known = d.term >= this.term && (d.hostKey === this.hostKey
+                ? this._hostGone || d.since >= this.roster.since
+                : this._hostGone && d.term > this.term && this.roster.seats.some(s => s.key === d.hostKey && s.colors.length));
             if (!known) {
                 if (this._hostGone) this._strayHost = true;
                 return;
@@ -666,10 +776,8 @@ class OnlineSession {
 
     _demote() {
         this.isHost = false;
-        this.claim = null;
-        this._unacked = [];
-        this._takeoverSecret = null;
         this._previousHostId = null;
+        this._previousHostKey = null;
         this.offer = null;
         this._isolated = false;
         this._reconnectedAt = null;
@@ -685,6 +793,7 @@ class OnlineSession {
 
     _onYield(d) {
         this.hostId = d.to;
+        this.hostKey = d.key;   // 让位目标我可能还连不上，身份以当前房主告知的为准
         this.term = 0;          // 回到原房主时任期会变小
         this.gameId = null;
         this._hostGone = false;
@@ -703,11 +812,14 @@ class OnlineSession {
         this._startFailoverTimer();
     }
 
-    /** 看得见的可接任座位（含自己）。按连接认座：同身份的第二个标签页不算 */
+    /**
+     * 可接任座位：自己按连接认座（同身份的第二个标签页不算），
+     * 别人按证明过的身份认（刷新后连接 ID 变了也算在场）
+     */
     _successors() {
-        const connected = this._connectedPeers();
+        const keys = this._connectedKeys();
         return this.roster.seats.filter(s => s.colors.length && s.key !== this.hostKey
-            && (s.peerId === this.selfId || connected.has(s.peerId)));
+            && (s.peerId === this.selfId || (s.key !== this.key && keys.has(s.key))));
     }
 
     /** 自己在可接任座位里的次序；-1 = 无资格（观战者等） */
@@ -728,7 +840,7 @@ class OnlineSession {
             // 排名靠后了说明更优先的人又连上了：把机会让给他。
             if (eligible && now <= rank) this._becomeHost();
             // 接任轮不到自己，房间里却有认不出的房主（断线期间换过房主）：重新加入
-            else if (!eligible && this._strayHost) this._open(this.roomId, false);
+            else if (!eligible && this._strayHost) this._rejoin();
             else this._startFailoverTimer();
         }, ONLINE_FAILOVER_MS + Math.max(0, rank) * ONLINE_FAILOVER_STEP_MS);
     }
@@ -739,18 +851,15 @@ class OnlineSession {
     }
 
     _becomeHost() {
-        const P = Net.Protocol;
         const connected = this._connectedPeers();
         this._previousHostId = this.hostId;
-        this._takeoverSecret = this.secret;
-        this._publishClaim([this.secret]);
-        this.secret = P.randomId(32);
+        this._previousHostKey = this.hostKey;
         this.banned = new Set(this.roster.banned);
         this.participants = this.roster.seats.map(s => ({
-            key: s.key, commit: s.commit, name: s.name, colors: s.colors.slice(),
+            key: s.key, name: s.name, colors: s.colors.slice(),
             id: s.key === this.key ? this.selfId : (connected.has(s.peerId) ? s.peerId : null)
         }));
-        this._byKey(this.key).commit = P.commitOf(this.secret);
+        this.since = Date.now();
         this.isHost = true;
         this.hostId = this.selfId;
         this.hostKey = this.key;
@@ -761,7 +870,7 @@ class OnlineSession {
         this._tentative = true;
         // 没有任何在座玩家认这个新房主：退回普通玩家重新加入，避免出现两个房主
         this._takeoverTimer = setTimeout(() => {
-            if (this.active && this.isHost && !this._followed) this._open(this.roomId, false);
+            if (this.active && this.isHost && !this._followed) this._rejoin();
         }, TAKEOVER_CONFIRM_MS);
         this._sendRoster();
         this._sendState();
@@ -775,36 +884,33 @@ class OnlineSession {
     _onHello(d, peerId) {
         if (!this.isHost) return;
         const P = Net.Protocol;
-        const key = P.seatKey(d.token);
+        const key = this._proven.get(peerId);
+        if (!key) return;
         if (this.banned.has(key)) { this.actKick.send({}, { target: peerId }); return; }
         let p = this._byKey(key);
-        const seated = this._byPeer(peerId);
-        if (seated && seated.key !== key) return;   // 一个连接只认一个身份，换 token 占不了第二个座位
         if (key === this.key) {
             this._notice('这是房主本人的身份（同一浏览器的另一个标签页），请用其他浏览器或无痕窗口加入', peerId);
             return;
         }
         if (p && p.id && p.id !== peerId && this._connectedPeers().has(p.id)) {
             // 同一身份已在线（另一个标签页，或旧连接尚未超时）：旧连接断开后自动接管
-            p.pending = { id: peerId, commit: d.commit };
+            p.pending = peerId;
             this._notice('该身份已在房间内（另一个标签页？），关闭另一处后自动接管', peerId);
             return;
         }
         if (!p) {
             if (this.participants.length >= P.MAX_PARTICIPANTS) { this._notice('房间已满', peerId); return; }
-            p = { key, commit: d.commit, id: peerId, name: '', colors: [] };
+            p = { key, id: peerId, name: '', colors: [] };
             this.participants.push(p);
         }
         if (p.colors.length) {
             this._followed = true;
             this._tentative = false;
-            this._unacked = [];   // 对方已拿到含新承诺值的名册
             if (this._reconnectedAt === null) this._reconnectedAt = Date.now();
         }
         if (peerId === this._previousHostId) this._previousHostId = null;   // 原房主已认账
         p.id = peerId;
-        if (p.pending && p.pending.id === peerId) p.pending = null;
-        p.commit = d.commit;
+        if (p.pending === peerId) p.pending = null;
         p.name = P.clean(d.name, P.MAX_NAME) || p.name;
         this._sendRoster();
         this._welcome(peerId);
@@ -969,8 +1075,8 @@ class OnlineSession {
 
     _onIntent(d, peerId) {
         if (!this.isHost) return;
-        const p = this._byPeer(peerId);
-        if (!p) return;
+        const p = this._byKey(this._proven.get(peerId));
+        if (!p || p.id !== peerId) return;
         if (d.kind === 'resync') { this._sendState(peerId); return; }
         if (!this.inProgress()) return;
         const active = p.colors.length && !this._eliminated(p.colors);
@@ -1144,7 +1250,8 @@ class OnlineSession {
     _onChat(d, peerId) {
         const text = Net.Protocol.clean(d.text, Net.Protocol.MAX_CHAT);
         if (!text) return;
-        const seat = this.seatList().find(s => s.peerId === peerId);
+        const key = this._proven.get(peerId);
+        const seat = this.seatList().find(s => s.key === key);
         this.view.appendChat({
             name: (seat && seat.name) || '访客',
             color: seat && seat.colors.length ? seat.colors[0] : null,

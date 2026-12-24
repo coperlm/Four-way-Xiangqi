@@ -46,7 +46,10 @@ class GameInterface {
         });
         document.addEventListener('focusin', e => {
             const d = this._dialogs.find(x => x.contains(e.target));
-            if (d && e.relatedTarget && !d.contains(e.relatedTarget)) this._openers.set(d, e.relatedTarget);
+            // 只记最初的来源：上层弹窗关闭后焦点回落不能把它覆盖掉
+            if (d && !this._openers.has(d) && e.relatedTarget && !d.contains(e.relatedTarget)) {
+                this._openers.set(d, e.relatedTarget);
+            }
         });
     }
 

@@ -186,10 +186,9 @@ run('联机协议测试', async () => {
   // ===== 身份：token 不外泄，重复身份不抢座 =====
   {
     const { host, guests, all } = await table(3);
-    const tokens = guests.map(c => c.session.token);
-    const delivered = net.log.filter(m => tokens.some(tk => JSON.stringify(m.data).includes(tk)));
-    t('token 只定向发给房主', delivered.length > 0 && delivered.every(m => m.to === host.session.selfId),
-      JSON.stringify(delivered.map(m => m.name + '→' + m.to)));
+    const secrets = all.map(c => c.session.token);
+    const leaked = net.log.filter(m => secrets.some(key => JSON.stringify(m.data).includes(key)));
+    t('身份私钥从不上网', leaked.length === 0, JSON.stringify(leaked.map(m => m.name)));
 
     // 同一身份开第二个标签页：旧的在线时不抢座，旧页关闭后接管
     const original = guests[0];
@@ -202,7 +201,6 @@ run('联机协议测试', async () => {
     kill(original);
     await settle();
     t('旧页关闭后新页接管', host.session._byKey(seatKey).id === twin.session.selfId && colorsOf(twin) === '[1]');
-    t('接管页的接任凭证已登记', host.session._byKey(seatKey).commit === Protocol.commitOf(twin.session.secret));
     await leaveAll([...all, twin]);
   }
 
@@ -339,13 +337,70 @@ run('联机协议测试', async () => {
     kill(c);
     store.set('room_link', JSON.stringify({ roomId: old, isHost: true, token: 'x', savedAt: Date.now() }));
     global.location = { search: '?room=friend23', origin: 'https://x', pathname: '/' };
+    global.history = { replaceState: (state, title, url) => { global.location.search = ''; global.location.pathname = url; } };
     const next = client('link');
     const resumed = next.session.resumeIfAny();
     const joined = !resumed && next.session.autoJoinFromUrl();
     await settle();
     t('链接指向别的房间时按链接加入', resumed === false && joined === true && next.session.roomId === 'friend23' && !next.session.isHost);
+    t('进房后地址栏里的邀请参数被去掉', global.location.search === '', global.location.search);
+    // 离开后另建房间再刷新：回到自己的房间，不被旧链接带走
+    await next.session.leave();
+    next.session.create();
+    await settle();
+    const mine = next.session.roomId;
+    const again = reload(next);
+    await settle();
+    t('刷新后仍回到自己建的房间', again.session.roomId === mine && again.session.isHost);
     delete global.location;
-    await leaveAll([next]);
+    delete global.history;
+    await leaveAll([again]);
+  }
+
+  // ===== 点开带新房主的链接：指认立即写进记录（地址栏参数会被去掉） =====
+  {
+    const c = client('repin');
+    store.set('room_repin', JSON.stringify({ roomId: 'abcd2345', isHost: false, savedAt: Date.now(), pin: { hostKey: '1'.repeat(24), seatKeys: [] } }));
+    global.location = { search: '?room=abcd2345&h=' + '2'.repeat(24), pathname: '/' };
+    global.history = { replaceState() { global.location.search = ''; } };
+    c.session.resumeIfAny();
+    await settle();
+    t('新链接指定的房主立即写入记录', JSON.parse(store.get('room_repin')).pin.hostKey === '2'.repeat(24));
+    delete global.location;
+    delete global.history;
+    await leaveAll([c]);
+  }
+
+  // ===== 房主刷新后仍凭身份认回 =====
+  {
+    const { host, guests: [peer], all } = await table(2);
+    const back = reload(host);
+    await settle(30);
+    t('玩家认回刷新后的房主', peer.session.hostId === back.session.selfId && sig(peer) === sig(back));
+    await leaveAll([back, peer]);
+  }
+
+  // ===== 混战存档续局后，组队模式的胜利条件仍是默认值 =====
+  {
+    const solo = client('rules');
+    solo.engine.newGame({ mode: 'ffa' });
+    solo.engine.loadState(solo.gs.serialize(), Date.now(), 0);
+    solo.session.settings.mode = 'team';
+    t('混战规则不串进组队', solo.session.settings.victory === Config.DEFAULT_RULES.victory, solo.session.settings.victory);
+    await leaveAll([solo]);
+  }
+
+  // ===== 预备走子在结算和广播之后才执行 =====
+  {
+    const { host, all } = await table(4);
+    const order = [];
+    const original = host.engine.boardRenderer.tryExecutePremove.bind(host.engine.boardRenderer);
+    host.engine.boardRenderer.tryExecutePremove = () => { order.push('premove'); original(); };
+    host.engine.requestMove(...quietMove(host));
+    order.push('returned');
+    await settle();
+    t('预备走子不在结算流程里同步执行', order[0] === 'returned' && order.includes('premove'), JSON.stringify(order));
+    await leaveAll(all);
   }
 
   // ===== 倒计时不受两端时钟偏差影响：同步的是“已过多久” =====

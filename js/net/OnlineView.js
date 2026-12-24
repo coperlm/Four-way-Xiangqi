@@ -169,7 +169,7 @@ class OnlineView {
     }
 
     copyInvite() {
-        const text = `${location.origin}${location.pathname}?room=${this.session.roomId}`;
+        const text = `${location.origin}${location.pathname}${this.session.inviteQuery()}`;
         const manual = () => this.setStatus(`请手动复制邀请链接：${text}`, 'ok');
         if (navigator.clipboard && navigator.clipboard.writeText) {
             navigator.clipboard.writeText(text).then(() => this.setStatus(`邀请链接已复制：${text}`, 'ok')).catch(manual);
