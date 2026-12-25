@@ -1,0 +1,66 @@
+name: Check Relays
+
+# 联机靠公共中继互相找到对方，它们会陆续停运。每周检查一次，剩得太少就开 issue 提醒，恢复后自动关闭。
+on:
+  schedule:
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
+  pull_request: # 换中继时顺便检查新名单
+    paths:
+      - js/utils/Config.js
+      - tools/check-relays.js
+      - .github/workflows/check-relays.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-relays-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash # 带 -eo pipefail：检查失败不会被 tee 盖掉
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TITLE: 联机中继可用的太少了
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      # 偶尔抖动不算：隔几分钟再试一次
+      - name: 检查中继
+        id: relays
+        run: |
+          check() { npm run -s check:relays -- --min=8 | tee relays.txt; }
+          check || { sleep 300; check; }
+      - name: 提醒
+        if: failure() && steps.relays.outcome == 'failure' && github.event_name != 'pull_request'
+        run: |
+          {
+            echo '可用的公共中继不到 8 个，再少下去联机会变慢或连不上。请在 `js/utils/Config.js` 的 `RELAYS` 里换掉坏的，做法见 README「联机信令中继」。'
+            printf '\n```\n%s\n```\n' "$(cat relays.txt)"
+          } > body.md
+          OPEN=$(gh issue list --state open --search "in:title \"$TITLE\"" --json number --jq '.[0].number // empty')
+          if [ -n "$OPEN" ]; then gh issue edit "$OPEN" --body-file body.md; else gh issue create --title "$TITLE" --body-file body.md; fi
+      - name: 恢复后关闭提醒
+        if: success() && github.event_name != 'pull_request'
+        run: |
+          OPEN=$(gh issue list --state open --search "in:title \"$TITLE\"" --json number --jq '.[0].number // empty')
+          if [ -n "$OPEN" ]; then gh issue close "$OPEN" --comment '中继已恢复。'; fi
+      # 仓库 60 天没有提交，GitHub 会停掉定时任务；重新启用一次就重新计时
+      - name: 保持定时检查有效
+        if: always() && github.event_name == 'schedule'
+        run: gh api -X PUT "repos/$GH_REPO/actions/workflows/check-relays.yml/enable"

@@ -11,6 +11,7 @@
 //   auth    任意→任意      连上时各自证明身份（公钥 + 签名）
 //   hello   玩家→房主      昵称（入座请求）
 //   intent  玩家→房主      走子 / 悔棋 / 认输 / 求和 / 重同步请求 / 离开
+//           玩家→玩家      没有房主时互报进度（3.1 起；旧版页面会丢弃）
 //   chat    任意→全体
 //
 // 身份：每个浏览器一对 schnorr 密钥，私钥从不上网。签名绑定房间号与收发双方的连接 ID，转发无效。
@@ -52,6 +53,8 @@ const Protocol = (() => {
         roster: d => obj(d) && uint(d.term) && hex(d.hostKey, 24) && uint(d.since) && typeof d.started === 'boolean'
             && obj(d.settings) && Array.isArray(d.seats) && d.seats.length <= MAX_PARTICIPANTS && d.seats.every(seat)
             && typeof d.isolated === 'boolean' && typeof d.tentative === 'boolean'
+            // 3.1 起，两个房主碰面时比较用：局面进度、是否从没断过线
+            && (d.seq === undefined || uint(d.seq)) && (d.unbroken === undefined || typeof d.unbroken === 'boolean')
             && Array.isArray(d.banned) && d.banned.length <= MAX_BANNED
             && d.banned.every(k => hex(k, 24)),
         state: d => obj(d) && uint(d.term) && uint(d.seq) && str(d.gameId, 32) && obj(d.game)
@@ -75,6 +78,7 @@ const Protocol = (() => {
                 case 'move': return coord(d.from) && coord(d.to);
                 case 'undo': case 'resign': case 'draw-offer': case 'resync': case 'leave': return true;
                 case 'draw-answer': return uint(d.id) && typeof d.accept === 'boolean';
+                case 'progress': return uint(d.seq);
                 default: return false;
             }
         },

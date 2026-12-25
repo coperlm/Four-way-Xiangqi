@@ -140,8 +140,9 @@ class Utils {
      * 误触会直接退出对局，故统一改用页面内弹窗。
      * @returns {Promise<boolean|null>} 点“确定”为 true，点“取消”按钮为 false，
      *   未作选择就被关掉（ESC / 点遮罩 / 被新的确认顶掉）为 null；DOM 不可用时退回原生 confirm。
+     *   给了 otherText 就多一个按钮，点它得到 'other'。
      */
-    static confirmModal(message, okText = '确定', cancelText = '取消') {
+    static confirmModal(message, okText = '确定', cancelText = '取消', otherText = '') {
         return new Promise(resolve => {
             const el = (typeof document !== 'undefined') ? document.getElementById('confirmModal') : null;
             if (!el) { resolve(typeof confirm === 'function' ? !!confirm(message) : true); return; }
@@ -150,23 +151,28 @@ class Utils {
             const txt = document.getElementById('confirmModalText');
             const ok = document.getElementById('confirmModalOk');
             const no = document.getElementById('confirmModalCancel');
+            const other = document.getElementById('confirmModalOther');
             if (txt) txt.textContent = message;
             if (ok) ok.textContent = okText;
             if (no) no.textContent = cancelText;
+            if (other) { other.textContent = otherText; other.classList.toggle('hidden', !otherText); }
             const finish = val => {
                 if (Utils._confirmFinish !== finish) return;
                 Utils._confirmFinish = null;
                 if (ok) ok.removeEventListener('click', onOk);
                 if (no) no.removeEventListener('click', onNo);
+                if (other) other.removeEventListener('click', onOther);
                 el.removeEventListener('click', onOverlay);
                 el.classList.add('hidden');
                 resolve(val);
             };
             const onOk = () => finish(true);
             const onNo = () => finish(false);
+            const onOther = () => finish('other');
             const onOverlay = e => { if (e.target === el) finish(null); };
             if (ok) ok.addEventListener('click', onOk);
             if (no) no.addEventListener('click', onNo);
+            if (other) other.addEventListener('click', onOther);
             el.addEventListener('click', onOverlay);
             Utils._confirmFinish = finish;
             el.classList.remove('hidden');
