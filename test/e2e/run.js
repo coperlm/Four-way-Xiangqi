@@ -71,7 +71,7 @@ class CDP {
   try {
     const portFile = path.join(profile, 'DevToolsActivePort');
     let port = null;
-    for (let i = 0; i < 100 && !port; i++) {
+    for (let i = 0; i < 300 && !port; i++) {
       try { port = parseInt(fs.readFileSync(portFile, 'utf8').split('\n')[0], 10) || null; } catch (e) { await sleep(100); }
     }
     if (!port) throw new Error('chromium 未就绪（DevToolsActivePort 未出现）');

@@ -7,10 +7,10 @@ const { client, table, kill, reload, leaveAll, advance, settle, makeRng, sig, in
 const { ONLINE_FAILOVER_MS: FAILOVER, ONLINE_FAILOVER_STEP_MS: STEP, HOST_WAIT_MS } = S.OnlineSession;
 
 const asked = [];
-let answer = true;
+let answer = true, direct = '';   // direct：询问里“直接开局”按钮的文字，空 = 没有这个按钮
 Utils.showMessage = () => {};
 Utils.showBanner = () => {};
-Utils.confirmModal = text => { asked.push(text); return Promise.resolve(typeof answer === 'function' ? answer() : answer); };
+Utils.confirmModal = (text, ok, no, other = '') => { asked.push(text); direct = other; return Promise.resolve(typeof answer === 'function' ? answer() : answer); };
 
 const hosts = list => list.filter(c => c.session.isHost);
 const together = list => hosts(list).length === 1 && list.every(c => c.session.hostId === hosts(list)[0].session.selfId && sig(c) === sig(list[0]));
@@ -509,7 +509,7 @@ run('房主断网接任测试', async () => {
     answer = 'other';
     host.session.view.start();
     await settle();
-    t('[再来一局] 选直接开局：按在场的人开', asked.length === 1 && host.session.inProgress() && host.session.activePlayerCount() === 3 && !host.session.participants.some(p => p.bot));
+    t('[再来一局] 选直接开局：按在场的人开', asked.length === 1 && direct === '直接开局' && host.session.inProgress() && host.session.activePlayerCount() === 3 && !host.session.participants.some(p => p.bot));
     await leaveAll(all);
   }
   {
@@ -524,7 +524,7 @@ run('房主断网接任测试', async () => {
     answer = 'other';
     host.session.view.start();
     await settle();
-    t('[再来一局] 人不够时不提直接开局，也开不了', asked.length === 1 && !/直接开局/.test(asked[0]) && host.gs.gamePhase === 'finished', asked.join());
+    t('[再来一局] 人不够时不提直接开局，也开不了', asked.length === 1 && !/直接开局/.test(asked[0]) && !direct && host.gs.gamePhase === 'finished', asked.join() + direct);
     answer = true;
     host.engine.startNewGame();
     await settle();

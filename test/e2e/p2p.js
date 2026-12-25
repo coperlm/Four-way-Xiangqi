@@ -39,7 +39,7 @@ const listen = server => new Promise(r => server.listen(0, '127.0.0.1', () => r(
 
   try {
     let port = null;
-    for (let i = 0; i < 100 && !port; i++) {
+    for (let i = 0; i < 300 && !port; i++) {
       try { port = parseInt(fs.readFileSync(path.join(profile, 'DevToolsActivePort'), 'utf8'), 10) || null; } catch (e) { await sleep(100); }
     }
     if (!port) throw new Error('chromium 未就绪');
