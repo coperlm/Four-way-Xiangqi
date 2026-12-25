@@ -185,8 +185,9 @@ class OnlineView {
         let choice = false;
         const absent = () => (s.canStart() ? s.absentees() : []).map(p => p.name || '玩家').join('、');
         for (let asked = '', now; (now = absent()) && now !== asked; asked = now) {   // 确认框开着时可能又有人掉线
-            choice = await Utils.confirmModal(`${now} 不在房间里。可以先让电脑代下，回来后归还座位；直接开局的话，回来可能只能观战。`,
-                '电脑代下', '再等等', '直接开局');
+            const enough = s._lineup().length >= s._minPlayers();   // 不算他也够人，才能直接开
+            choice = await Utils.confirmModal(`${now} 不在房间里。可以先让电脑代下，回来后归还座位${enough ? '；直接开局的话，回来可能只能观战' : ''}。`,
+                '电脑代下', '再等等', enough ? '直接开局' : '');
             if (!choice) return;
         }
         s.startMatch(choice === true);

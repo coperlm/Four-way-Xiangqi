@@ -72,6 +72,7 @@ run('房主断网接任测试', async () => {
   }
   {
     const { host, guests: [a, b], all } = await table(3, { start: false });
+    b.session._onProgress = b.session._tellProgress = () => {};   // 旧版页面不会说自己还连着房主
     net.__cut(host.session.selfId, a.session.selfId);
     await settle();
     await advance(FAILOVER + 500);
@@ -95,10 +96,12 @@ run('房主断网接任测试', async () => {
     const key = b.session.key;
     host.session.kickParticipant(key);
     await settle();
-    Object.assign(host.session, { _isolated: true, _unbroken: false });
-    t('[大厅] 前提：让位给来过的人', host.session._yieldsTo({ hostKey: a.session.key, started: true, tentative: false, isolated: false, term: 9, seq: 9 }, 'x'));
-    t('[大厅] 不让位给踢出去的人', !host.session._yieldsTo({ hostKey: key, started: true, tentative: false, isolated: false, term: 9, seq: 9 }, 'x'));
-    t('[大厅] 不让位给没来过的人', !host.session._yieldsTo({ hostKey: 'f'.repeat(24), started: true, tentative: false, isolated: false, term: 9, seq: 9 }, 'x'));
+    const claim = hostKey => host.session._yieldsTo({ hostKey, started: true, tentative: false, isolated: false, term: 9, seq: 9, rivals: [host.session.key] }, 'x');
+    t('[大厅] 不让位给一直认着我的人', !claim(a.session.key));
+    host.session._loyal.clear();
+    t('[大厅] 前提：失联后让位给来过的人', claim(a.session.key));
+    t('[大厅] 不让位给踢出去的人', !claim(key));
+    t('[大厅] 不让位给没来过的人', !claim('f'.repeat(24)));
     await leaveAll(all);
   }
 
@@ -226,7 +229,7 @@ run('房主断网接任测试', async () => {
   {
     const { host, guests: [a], all } = await table(3);
     const A = host.session, B = a.session, save = [A, B].map(s => ({ ...s }));
-    const describe = (s, old) => ({ hostKey: s.key, started: s.started, tentative: s._tentative, isolated: s._isStale(), term: s.term, ...(old ? {} : { seq: s.seq, unbroken: s._unbroken }) });
+    const describe = (s, old) => ({ hostKey: s.key, started: s.started, tentative: s._tentative, isolated: s._isStale(), term: s.term, ...(old ? {} : { seq: s._sharedSeq(), rivals: s._rivals() }) });
     // 3.0 的页面怎么判断
     const oldYields = (s, d, id) => (id === s._previousHostId && d.hostKey === s._previousHostKey && !d.isolated)
       || (s._isStale() && !d.tentative && d.term > s.term && s.participants.some(p => p.key === d.hostKey && p.colors.length));
@@ -235,12 +238,11 @@ run('房主断网接任测试', async () => {
     Object.assign(B, { selfId: 'b' });
     for (const s of [A, B]) { s.participants = [A, B].map(x => ({ key: x.key, id: null, name: '', colors: [0] })); s._met = new Set([A.key, B.key]); }
     const kinds = [];
-    // 没断过线的不会是刚接任的，也不会是刚回来的
-    for (const [unbroken, tentative, isolated] of [[1, 0, 0], [0, 0, 0], [0, 1, 0], [0, 0, 1]]) for (const started of [true, false]) for (const prev of [false, true]) kinds.push({ unbroken, tentative, isolated, started, prev });
-    const put = (s, k, term, seq, other, id) => Object.assign(s, { _unbroken: !!k.unbroken, _tentative: !!k.tentative, _isolated: !!k.isolated, _reconnectedAt: null, started: k.started, term, seq,
+    for (const loyal of [false, true]) for (const [tentative, isolated] of [[0, 0], [1, 0], [0, 1]]) for (const started of [true, false]) for (const prev of [false, true]) kinds.push({ loyal, tentative, isolated, started, prev });
+    const put = (s, k, term, seq, other, id) => Object.assign(s, { _loyal: new Set(k.loyal ? [other.key] : []), _tentative: !!k.tentative, _isolated: !!k.isolated, _reconnectedAt: null, started: k.started, term, seq, _seqAlone: seq,
       _previousHostKey: k.prev ? other.key : null, _previousHostId: k.prev ? id : null });
     for (const x of kinds) for (const y of kinds) for (const [ta, tb] of [[1, 2], [2, 1], [2, 2]]) for (const [sa, sb] of [[5, 5], [5, 7], [7, 5]]) {
-      if (x.unbroken && y.unbroken) continue;   // 一个房间只有一位
+      if (x.loyal && y.loyal) continue;   // 当房主期间不会去认别人，所以不可能互相认过
       put(A, x, ta, sa, B, 'b');
       put(B, y, tb, sb, A, 'a');
       const p = A._yieldsTo(describe(B), 'b'), q = B._yieldsTo(describe(A), 'a'), info = JSON.stringify([x, y, ta, tb, sa, sb]);
@@ -251,9 +253,169 @@ run('房主断网接任测试', async () => {
     t('两个房主不会同时让位', !both, both);
     t('都有人认账时总有一方让位', !stuck, stuck);
     t('和 3.0 的房主碰面也不会同时让位', !mixed, mixed);
-    put(A, { unbroken: 1, started: true }, 1, 5, B, 'b');
-    t('没断过线的房主不让位，谎报进度也没用', !A._yieldsTo({ ...describe(B), started: true, tentative: false, isolated: false, term: 9, seq: 1e9, unbroken: true }, 'b'));
     [A, B].forEach((s, i) => Object.assign(s, save[i]));
+    await leaveAll(all);
+  }
+
+  // ===== 冒充房主抢房间：认过我的人怎么谎报都没用，哪怕我曾和大家失联 =====
+  for (const lobby of [true, false]) {
+    const { host, guests: [first], code } = await table(2, { start: !lobby });
+    let rogue = first;
+    if (lobby) { kill(first); await settle(); rogue = client('rogue-lobby'); rogue.session.join(code); await settle(20); }   // 来过一位又走了，再来一位
+    else rogue = reload(first);
+    await settle(20);
+    await advance(FAILOVER * 2);
+    const s = rogue.session;
+    for (const fake of [{ seq: 1e9, term: 99 }, { seq: 1e9, term: 0 }, { seq: undefined, rivals: undefined, term: 99 }]) for (const started of [true, false]) for (const rivals of [[], [host.session.key]]) {
+      s.actRoster.send({ ...s.roster, hostKey: s.key, since: Date.now(), started, isolated: false, tentative: false, rivals, ...fake });
+      await settle();
+    }
+    t(`[冒充/${lobby ? '大厅' : '对局'}] 房主不让位`, host.session.isHost && host.session.active);
+    await leaveAll([host, first, rogue]);
+  }
+
+  // ===== 早就掉线的人凭旧记录接任：真正的进度回来后不回滚 =====
+  {
+    const { host, guests: [a, b, c], all } = await table(4, { settings: { mode: 'ffa' } });
+    await play(all, 1);
+    const backs = [crash(a), crash(b)];
+    await settle();
+    for (let i = 0; i < 6; i++) { await play([host, c], 1); await advance(S.OnlineSession.OFFLINE_WAIT_MS + BotDriver.BOT_DELAY_MS * 3); }
+    const before = sig(host), moves = host.gs.moveHistory.length, back = crash(host);
+    crash(c);
+    await settle();
+    const old = backs.map(f => f());
+    await advance(HOST_WAIT_MS + STEP * 3);
+    t('[旧记录] 前提：掉线的两位凭旧局面接任', hosts(old).length === 1 && old[0].gs.moveHistory.length < moves && moves > 5, `${old.map(x => x.gs.moveHistory.length)} ${moves}`);
+    const again = back();
+    await settle(30);
+    t('[旧记录] 房主回来后以他的进度为准', together([again, ...old]) && again.session.isHost && sig(again) === before, `${again.gs.moveHistory.length} ${moves}`);
+    await leaveAll([again, ...old]);
+  }
+  {
+    // 房主断网后自己和电脑下了很多手：不能盖过别人接任后一起下的
+    const { host, guests: [a, b], all } = await table(3, { settings: { mode: 'ffa' } });
+    await play(all, 3);
+    for (const g of [a, b]) net.__cut(host.session.selfId, g.session.selfId);
+    await advance(FAILOVER + STEP);
+    for (let i = 0; i < 12; i++) { await play([host], 1); await advance(S.OnlineSession.OFFLINE_WAIT_MS / 2); }
+    const alone = host.gs.moveHistory.length, before = sig(a), moves = a.gs.moveHistory.length;
+    t('[独自下] 前提：房主独自走得更多', a.session.isHost && alone > moves && moves > 3, `${alone} ${moves}`);
+    for (const g of [a, b]) net.__heal(host.session.selfId, g.session.selfId);
+    await settle(30);
+    t('[独自下] 恢复后跟上大家一起下的那盘', together(all) && a.session.isHost && sig(a) === before, `${hosts(all).map(x => x.name)} ${host.gs.moveHistory.length}`);
+    await leaveAll(all);
+  }
+
+  // ===== 房主离开时指定的接任者连不上其他人 =====
+  {
+    const { host, guests: [a, b, c], all } = await table(4, { settings: { mode: 'ffa' } });
+    await play(all, 2);
+    for (const x of [b, c]) net.__cut(a.session.selfId, x.session.selfId);
+    host.session.heir = () => host.session._byKey(a.session.key);
+    host.session.leave();
+    await settle();
+    await advance(FAILOVER + STEP * 2);
+    t('[指定接任] 前提：另外两位只好自己选', a.session.isHost && hosts([b, c]).length === 1);
+    for (let i = 0; i < 5; i++) { await play([b, c], 1); await advance(S.OnlineSession.OFFLINE_WAIT_MS + BotDriver.BOT_DELAY_MS * 2); }
+    const moves = b.gs.moveHistory.length, mine = a.gs.moveHistory.length;
+    a.session._seqAlone = a.session.seq = Math.min(a.session.seq, b.session.seq - 1);
+    for (const x of [b, c]) net.__heal(a.session.selfId, x.session.selfId);
+    await settle(30);
+    t('[指定接任] 恢复后留进度新的', together([a, b, c]) && !a.session.isHost && b.gs.moveHistory.length === moves, `${hosts([a, b, c]).map(x => x.name)} ${mine} ${moves}`);
+    await leaveAll(all);
+  }
+
+  // ===== 断成两半，两边都有在座的玩家：房主那边一直有人认他，恢复后以他为准，不丢房主 =====
+  {
+    const { host, guests: [a, b, c], all } = await table(4, { settings: { mode: 'ffa' } });
+    await play(all, 2);
+    for (const x of [host, a]) for (const y of [b, c]) net.__cut(x.session.selfId, y.session.selfId);
+    await advance(FAILOVER + STEP * 2);
+    t('[两边都有人] 前提：另一边选出了房主', host.session.isHost && b.session.isHost && !b.session._tentative);
+    for (const x of [host, a]) for (const y of [b, c]) net.__heal(x.session.selfId, y.session.selfId);
+    await settle(30);
+    for (let i = 0; i < 3 && !together(all); i++) await advance(FAILOVER);
+    t('[两边都有人] 恢复后合成一个，能接着下', together(all), hosts(all).map(x => x.name).join());
+    const n = host.gs.moveHistory.length;
+    await play(all, 1);
+    t('[两边都有人] 下一手各端同步', together(all) && host.gs.moveHistory.length === n + 1);
+    await leaveAll(all);
+  }
+
+  // ===== 只有一个人连不上房主：不反复接任，画面不来回跳 =====
+  for (const old of [false, true]) {
+    const { host, guests: [a, b, c] } = await table(4);
+    await play([host, a, b, c], 2);
+    if (old) for (const x of [b, c]) { x.session._onProgress = () => {}; x.session._tellProgress = () => {}; }   // 3.0 的页面不懂这个消息
+    let grabs = 0, blocked = true;
+    const become = a.session._becomeHost, join = net.joinRoom;
+    a.session._becomeHost = function (...args) { grabs++; return become.apply(this, args); };
+    net.joinRoom = (...args) => { const room = join(...args); if (blocked) net.__cut(room.selfId, host.session.selfId); return room; };
+    net.__cut(a.session.selfId, host.session.selfId);
+    await advance(6 * 60 * 1000);
+    t(`[只有我连不上${old ? '/旧版' : ''}] 不反复接任`, grabs <= (old ? 1 : 0) && host.session.isHost && !a.session.isHost, grabs);
+    t(`[只有我连不上${old ? '/旧版' : ''}] 说明是自己连不上`, /找不到房主|未找到房主/.test(a.session.lobbyHint().text), a.session.lobbyHint().text);
+    blocked = false;
+    a.session.retryConnect();
+    await settle(20);
+    net.joinRoom = join;
+    t(`[只有我连不上${old ? '/旧版' : ''}] 能连上后回到座位`, together([host, a, b, c]) && a.session.myColors.length === 1);
+    await leaveAll([host, a, b, c]);
+  }
+
+  // ===== 3.0 的房主：开局前不接他的任，也不拿他的局面序号去比 =====
+  {
+    const { host, guests: [a, b], all } = await table(3, { start: false });
+    const { send } = host.session.actRoster;
+    host.session.actRoster.send = ({ seq, rivals, ...d }, to) => send(d, to);
+    host.session._sendRoster();
+    await settle();
+    for (const g of [a, b]) net.__cut(host.session.selfId, g.session.selfId);
+    await advance(FAILOVER * 3);
+    t('[3.0 房主] 开局前断网：等他回来', !hosts([a, b]).length && /正在等他回来。/.test(a.session.lobbyHint().text), a.session.lobbyHint().text);
+    for (const g of [a, b]) net.__heal(host.session.selfId, g.session.selfId);
+    await settle(20);
+    host.session.startMatch();
+    await play(all, 2);
+    t('[3.0 房主] 恢复后照常开局', together(all) && host.gs.moveHistory.length === 2);
+    t('[3.0 房主] 玩家记录里不存局面', !JSON.parse(store.get('room_' + a.name)).roster);
+    for (const g of [a, b]) net.__cut(host.session.selfId, g.session.selfId);
+    await advance(FAILOVER + STEP);
+    t('[3.0 房主] 对局中断网照常接任', a.session.isHost && together([a, b]));
+    await leaveAll(all);
+  }
+
+  // ===== 踢掉原房主后，他再自称房主也不理 =====
+  {
+    const { host, guests: [a, b], all } = await table(3);
+    await play(all, 2);
+    crash(host);
+    await advance(FAILOVER + STEP);
+    const s = a.session, key = s._previousHostKey;
+    const claim = () => s._yieldsTo({ hostKey: key, started: true, tentative: false, isolated: false, term: 1, seq: 1e9, rivals: [s.key] }, 'x');
+    t('[踢原房主] 前提：踢之前会让', s.isHost && !!key && claim());
+    s.kickParticipant(key);
+    t('[踢原房主] 踢掉后不让位', !claim());
+    await leaveAll([a, b]);
+  }
+
+  // ===== 消息交错时双方都让了位：不会变成没有房主 =====
+  {
+    const { host, guests: [a, b], all } = await table(3);
+    await play(all, 2);
+    for (const g of [a, b]) net.__cut(host.session.selfId, g.session.selfId);
+    await advance(FAILOVER + STEP);
+    t('[都让位] 前提：两个房主', host.session.isHost && a.session.isHost);
+    for (const c of [host, a]) { c.session._yieldsTo = () => true; }
+    for (const g of [a, b]) net.__heal(host.session.selfId, g.session.selfId);
+    await settle(2);
+    for (const c of [host, a]) delete c.session._yieldsTo;
+    await settle(30);
+    await advance(FAILOVER * 2);
+    await play(all, 2);
+    t('[都让位] 进度序号接着数', hosts(all).length === 1 && hosts(all)[0].session.seq >= 4, hosts(all).map(x => x.session.seq).join());
+    t('[都让位] 其中一位接着当，照常能下', together(all) && host.gs.moveHistory.length === 4, `${hosts(all).map(x => x.name)} ${all.map(c => c.gs.moveHistory.length)}`);
     await leaveAll(all);
   }
 
@@ -349,6 +511,28 @@ run('房主断网接任测试', async () => {
     await settle();
     t('[再来一局] 选直接开局：按在场的人开', asked.length === 1 && host.session.inProgress() && host.session.activePlayerCount() === 3 && !host.session.participants.some(p => p.bot));
     await leaveAll(all);
+  }
+  {
+    // 两个人下完，对方掉线：只剩房主也能让电脑代下，但不能直接开
+    const { host, guests: [a] } = await table(2);
+    a.session.requestResign();
+    await settle();
+    const back = crash(a), before = host.session.participants.map(p => p.colors.join());
+    await settle();
+    asked.length = 0;
+    t('[再来一局] 两人局对方不在：开始按钮可用', host.gs.gamePhase === 'finished' && host.session.canStart());
+    answer = 'other';
+    host.session.view.start();
+    await settle();
+    t('[再来一局] 人不够时不提直接开局，也开不了', asked.length === 1 && !/直接开局/.test(asked[0]) && host.gs.gamePhase === 'finished', asked.join());
+    answer = true;
+    host.engine.startNewGame();
+    await settle();
+    t('[再来一局] 电脑代下对方的两色', host.session.inProgress() && !!host.engine.botLevel(2) && !!host.engine.botLevel(3) && host.session.participants.map(p => p.colors.join()).join('|') === before.join('|'));
+    const again = back();
+    await settle(20);
+    t('[再来一局] 对方回来拿回两色', again.session.myColors.length === 2 && !host.engine.botLevel(2) && together([host, again]));
+    await leaveAll([host, again]);
   }
   {
     // 询问开着时又有一位掉线：重新问；人都回来了就不用代下

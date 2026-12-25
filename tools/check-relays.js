@@ -31,7 +31,11 @@ function probe(url, schnorr, keys) {
       sockets.push(socket);
       socket.onopen = () => open(socket);
       socket.onerror = () => finish('连不上');
-      socket.onmessage = e => onMessage(JSON.parse(e.data));
+      socket.onmessage = e => {
+        let message;
+        try { message = JSON.parse(e.data); } catch (err) { finish('回应格式不对'); return; }
+        onMessage(message);
+      };
     });
     const refused = m => {
       if (m[0] === 'OK' && m[2] === false) finish(m[3]);

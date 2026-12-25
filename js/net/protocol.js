@@ -48,15 +48,14 @@ const Protocol = (() => {
         && (s.bot === undefined || str(s.bot, 16))    // 电脑的棋力；真人没有这一项
         && (s.away === undefined || s.away === true); // 真人不在，电脑代下
     const MAX_BANNED = 64;
+    const keys = a => Array.isArray(a) && a.length <= MAX_BANNED && a.every(k => hex(k, 24));
 
     const valid = {
         roster: d => obj(d) && uint(d.term) && hex(d.hostKey, 24) && uint(d.since) && typeof d.started === 'boolean'
             && obj(d.settings) && Array.isArray(d.seats) && d.seats.length <= MAX_PARTICIPANTS && d.seats.every(seat)
             && typeof d.isolated === 'boolean' && typeof d.tentative === 'boolean'
-            // 3.1 起，两个房主碰面时比较用：局面进度、是否从没断过线
-            && (d.seq === undefined || uint(d.seq)) && (d.unbroken === undefined || typeof d.unbroken === 'boolean')
-            && Array.isArray(d.banned) && d.banned.length <= MAX_BANNED
-            && d.banned.every(k => hex(k, 24)),
+            // 3.1 起，两个房主碰面时比较用：局面进度、可以让位给谁
+            && (d.seq === undefined || uint(d.seq)) && (d.rivals === undefined || keys(d.rivals)) && keys(d.banned),
         state: d => obj(d) && uint(d.term) && uint(d.seq) && str(d.gameId, 32) && obj(d.game)
             && (d.startedAt === null || uint(d.startedAt)) && uint(d.elapsed)
             && (d.played === undefined || uint(d.played)),   // 本局已下的毫秒数（3.0 起）：各端时钟不一定准，不能直接用房主的开始时刻
@@ -78,7 +77,7 @@ const Protocol = (() => {
                 case 'move': return coord(d.from) && coord(d.to);
                 case 'undo': case 'resign': case 'draw-offer': case 'resync': case 'leave': return true;
                 case 'draw-answer': return uint(d.id) && typeof d.accept === 'boolean';
-                case 'progress': return uint(d.seq);
+                case 'progress': return uint(d.seq) && (d.hosted === undefined || d.hosted === true);   // hosted：我还连着房主
                 default: return false;
             }
         },

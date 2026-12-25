@@ -59,8 +59,9 @@ class OnlineSession {
         this._stray = null;           // 玩家：最近一份没有采信的名册 [内容, 连接]
         this._pin = null;             // 玩家：首次认房主的依据 { hostKey, seatKeys }
         this._backup = null;          // 玩家：刷新前的名册和局面（见 _seatRecord）；收到房主的局面后作废
-        this._heard = new Map();      // 玩家：没有房主时，各连接报来的进度（动作序号）
-        this._met = new Set();        // 房主：进过房间的座位键；只向其中的人让位
+        this._heard = new Map();      // 玩家：没有房主时，各连接报来的进度（动作序号）；null = 他还连着房主
+        this._met = new Set();        // 房主：进过房间的座位键
+        this._loyal = new Set();      // 房主：认过我的座位键；和大家失联后清空。名单里的人不可能已经接任
         this._previousHostId = null;  // 接任者：原房主的连接 ID（直到对方认账）
         this._previousHostKey = null; // 接任者：原房主的座位键
         this.term = 0;                // 房主任期
@@ -81,12 +82,13 @@ class OnlineSession {
         this._hostGone = false;
         this._strayHost = false;      // 房主失联期间收到过认不出的房主名册
         this._isolated = false;       // 房主：刷新过或与全体在座玩家失联过，可能已被别人接任
-        this._unbroken = false;       // 房主：从建房起（含主动交接）从没断过，不可能已被别人接任
+        this._seqAlone = 0;           // 房主：和大家失联那一刻的动作序号
         this._reconnectedAt = null;   // 房主：失联后第一位在座玩家回来的时刻
         this._followed = false;       // 本任期是否有玩家认账
         this._tentative = false;      // 刚接任、还没有任何在座玩家认账
         this._greeted = null;
         this._lastSeq = 0;
+        this._boardSeq = 0;           // 玩家：手上这盘棋走到的动作序号；换房主时不清零
         this._latest = null;          // 玩家：最近收到的动作 { term, gameId, seq }（不论是否已执行）
         this._resyncPending = false;
         this._joinIssue = null;       // null | 'no-host' | 'connect-failed' | 'host-mismatch'
@@ -166,7 +168,7 @@ class OnlineSession {
         else {
             Object.assign(record, {
                 previousHostId: this._previousHostId, previousHostKey: this._previousHostKey,
-                term: this.term, seq: this.seq, gameId: this.gameId, started: this.started,
+                term: this.term, seq: this.seq, alone: this._sharedSeq(), gameId: this.gameId, started: this.started,
                 banned: [...this.banned], met: [...this._met].slice(-Net.Protocol.MAX_BANNED),
                 seats: this.participants.map(p => ({ key: p.key, name: p.name, colors: p.colors, bot: p.bot, away: p.away })),
                 game: this.started ? gs.serialize() : null,
@@ -180,10 +182,11 @@ class OnlineSession {
     /** 玩家重新进房的凭据。带上名册和局面：房主没回来、在座的人又都刷新过时，凭它接任 */
     _seatRecord() {
         const ge = this.gameEngine, pin = this._currentPin();
+        if (this._legacyHost()) return { pin };   // 他每局从头计数，比不出谁的局面新
         // 还没收到局面：留着刷新前的那一份
         if (!this.roster || (this.started && ge.gameState.gamePhase === 'ready')) return Object.assign({}, this._backup, { pin });
         return {
-            pin, roster: this.roster, seq: this.isHost ? this.seq : this._lastSeq, gameId: this.gameId,
+            pin, roster: this.roster, seq: this.isHost ? this.seq : this._boardSeq, gameId: this.gameId,
             game: this.started ? ge.gameState.serialize() : null, played: ge.playedMs(), elapsed: ge.turnElapsed()
         };
     }
@@ -314,9 +317,9 @@ class OnlineSession {
         this.view.setStatus(SUSPENDED_TEXT);
     }
 
-    /** 以玩家身份重新进当前房间，沿用对房主的认定 */
-    _rejoin() {
-        this._open(this.roomId, false, this._seatRecord());
+    /** 以玩家身份重新进当前房间，沿用对房主的认定。keep：带上名册和局面，还能再接任 */
+    _rejoin(keep = true) {
+        this._open(this.roomId, false, keep ? this._seatRecord() : { pin: this._currentPin() });
     }
 
     /** 联机库首次使用时才加载（本地对局不用下载它） */
@@ -457,7 +460,6 @@ class OnlineSession {
         this.since = Date.now();
         const me = { key: this.key, id: this.selfId, name: this.name, colors: [] };
         this.participants = [me];
-        this._unbroken = true;
         if (!record) {
             this._readSettingsFromUI();
             this.view.setStatus(`已创建房间「${this.roomId}」。把邀请链接发给朋友即可加入。`, 'ok');
@@ -487,7 +489,7 @@ class OnlineSession {
         // 还没开局：留着各人的位置等他们回来，到开局时仍没回来的不上场
         if (!this.started) for (const p of this.participants) p.colors = [];
         this._isolated = true;   // 离开期间可能已有人接任
-        this._unbroken = false;
+        this._seqAlone = record.alone ?? this.seq;
         this.view.setStatus(`已恢复房间「${this.roomId}」，等待玩家重连…`, 'ok');
         this._checkOfflineTurn(true);   // 正轮到的玩家若不回来，照常由电脑代下
     }
@@ -685,7 +687,8 @@ class OnlineSession {
     _minPlayers() { return this.settings.mode === Config.MODES.FFA ? 3 : 2; }
 
     canStart() {
-        return this.active && this.isHost && !this._tentative && !this.inProgress() && this._lineup().length >= this._minPlayers();
+        return this.active && this.isHost && !this._tentative && !this.inProgress()
+            && this._lineup().length + this.absentees().length >= this._minPlayers();   // 人不够时可以让电脑代下不在的人
     }
 
     /** 空位原来的主人：上一局在座（或开局前就在房间里）、现在不在的真人 */
@@ -754,7 +757,7 @@ class OnlineSession {
             return { text: `${what}（房间号 ${this.roomId}）· 可点「重试连接」，或确认房间号与网络${this._clockHint()}`, error: true };
         }
         if (this._hostGone) {
-            const wait = this._successors().length > 1 ? `，${ONLINE_FAILOVER_MS / 1000} 秒左右没回来就由另一位玩家接任` : '';
+            const wait = this._canTakeOver() && !this._standing().alone ? `，${ONLINE_FAILOVER_MS / 1000} 秒左右没回来就由另一位玩家接任` : '';
             return { text: `房主掉线了，正在等他回来${wait}。`, error: true };
         }
         const lineup = this._lineup(this.seatList()), n = lineup.length, bots = lineup.filter(s => s.bot).length;
@@ -797,12 +800,23 @@ class OnlineSession {
         else if (this._hostGone || (!this.roster && this._backup)) this._tellProgress(peerId);
     }
 
-    /** 玩家：没有房主时互相报进度，局面最新的优先接任 */
-    _tellProgress(target) {
-        this.actIntent.send({ kind: 'progress', seq: this._progress() }, target ? { target } : undefined);
+    /** 玩家：没有房主时互相报进度，局面最新的优先接任；还连着房主的如实回答 */
+    _tellProgress(target, hosted) {
+        this.actIntent.send({ kind: 'progress', seq: this._progress(), hosted }, target ? { target } : undefined);
     }
 
-    _progress() { return this.roster ? this._lastSeq : this._backup.seq; }
+    _onProgress(d, peerId) {
+        this._heard.set(peerId, d.hosted ? null : d.seq);
+        if (this.isHost) return;
+        if (this.roster && !this._hostGone) { if (!d.hosted) this._tellProgress(peerId, true); return; }
+        this._refreshStatus();
+        this.view.render();
+    }
+
+    /** 现在（或失联前）的房主是 3.0 及以前的页面 */
+    _legacyHost() { return !!this.roster && this.roster.seq === undefined; }
+
+    _progress() { return !this.roster ? (this._backup ? this._backup.seq : 0) : this._legacyHost() ? 0 : this._boardSeq; }
 
     _onPeerLeave(peerId) {
         this._forgetPeer(peerId);
@@ -818,9 +832,10 @@ class OnlineSession {
             // 在座的对手全断开了，他们之间可能已有人接任；还连着的观战者不能证明我没掉线
             const counts = x => !this.started || x.colors.length;
             if (counts(p) && !this.participants.some(x => x.key !== this.key && counts(x) && x.id)) {
+                if (!this._isolated || this._reconnectedAt !== null) this._seqAlone = this.seq;
                 this._isolated = true;
-                this._unbroken = false;
                 this._reconnectedAt = null;
+                this._loyal.clear();
             }
             // 大厅里离开的人、以及离开的观战者不占座位
             if (!p.id && (!this.started || !p.colors.length)) this.participants = this.participants.filter(x => x !== p);
@@ -863,13 +878,13 @@ class OnlineSession {
         if (this._joinIssue) return;   // 已有更具体的提示
         this._joinIssue = this._joinFailed ? 'connect-failed' : 'no-host';
         Utils.showMessage(this._joinFailed ? '暂时连不上房主，仍在自动重试'
-            : this._backup ? '房主还没回来' : '找不到房主：请检查房间号与网络', 'warning');
+            : this._waitsForHeir() ? '房主还没回来' : '找不到房主：请检查房间号与网络', 'warning');
         this._refreshStatus();
         this.view.render();
     }
 
-    /** 刷新后房主一直不在：别的玩家在场就能接任 */
-    _waitsForHeir() { return this._joinIssue === 'no-host' && !!this._backup; }
+    /** 刷新后房主一直不在：别的玩家在场就能接任。别人还连着他，就只是我连不上 */
+    _waitsForHeir() { return this._joinIssue === 'no-host' && !!this._backup && !this._standing().hosted; }
 
     _joinIssueText() {
         if (this._waitsForHeir()) {
@@ -901,32 +916,39 @@ class OnlineSession {
         if (!this.isHost || !this.room) return;
         for (const id of target ? [target] : this._connectedPeers()) this._authTo(id);
         this.actRoster.send({
-            term: this.term, hostKey: this.key, since: this.since, started: this.started, seq: this.seq,
-            settings: this.settings, seats: this._seats(), isolated: this._isStale(), tentative: this._tentative, unbroken: this._unbroken,
+            term: this.term, hostKey: this.key, since: this.since, started: this.started, seq: this._sharedSeq(),
+            settings: this.settings, seats: this._seats(), isolated: this._isStale(), tentative: this._tentative, rivals: this._rivals(),
             banned: [...this.banned].slice(-Net.Protocol.MAX_BANNED)
         }, target ? { target } : undefined);
     }
 
+    /** 房主：有别的玩家见证过的进度。失联后独自走的不算，否则会盖过别人接任后一起下的 */
+    _sharedSeq() { return this._isStale() ? this._seqAlone : this.seq; }
+
+    /** 房主：哪些人可能已经接任。只有他们当房主时才考虑让位，其他人怎么自称都不理 */
+    _rivals() {
+        const keys = this.started ? [this._previousHostKey, ...this.participants.filter(p => p.colors.length).map(p => p.key)] : [...this._met];
+        return keys.filter(k => k && k !== this.key && !this._loyal.has(k) && !this.banned.has(k)).slice(-Net.Protocol.MAX_BANNED);
+    }
+
     /**
-     * 房主遇到同一房间的另一个房主：该不该让位给他。两边各自判断，依次比较下面几项，
-     * 每一项都只会让其中一方让位。状态会变（有人认账、不再算刚回来），没让的过一阵再比一次。
+     * 房主遇到同一房间的另一个房主：该不该让位给他。两边各自判断，每一项都只会让其中一方让位。
+     * 有一方还没人认账时可能都不让：过一阵再比一次。
      */
     _yieldsTo(d, peerId) {
-        const key = d.hostKey, stale = this._isStale();
-        const known = this.started ? key === this._previousHostKey || this.participants.some(p => p.key === key && p.colors.length)
-            : this._met.has(key);
-        // 一直没断过线的房主从不让位：谁谎报什么都抢不走房间
-        if (!known || this._unbroken) return false;
-        if (d.unbroken) return true;
-        if (d.started !== this.started) return d.started && !d.tentative;   // 对局比大厅要紧
-        if (!d.started) return d.term < this.term || (d.term === this.term && key < this.key);   // 没有局面可丢：还给更早的房主
-        if (d.seq === undefined) {   // 3.0 及以前的页面
-            return stale ? !d.tentative && d.term > this.term
+        const key = d.hostKey, stale = this._isStale(), seq = this._sharedSeq();
+        if (!this._rivals().includes(key)) return false;
+        if (!d.rivals) {   // 3.0 及以前的页面
+            return stale ? !d.tentative && d.term > this.term && (d.started || !this.started)
                 : peerId === this._previousHostId && key === this._previousHostKey && !d.isolated;
         }
-        if (d.tentative !== this._tentative) return false;   // 还没人认账的那个会自己退回来
-        if (d.isolated !== stale) return stale;              // 刚回来的跟上一直在下的
-        if (d.seq !== this.seq) return d.seq > this.seq;     // 都一样：留进度新的，再留后接任的（座位信息更新）
+        if (d.tentative && !this._tentative) return false;   // 还没人认账的接任不算
+        if (!d.rivals.includes(this.key)) return true;       // 我认过他，或他不认识我：他不会让
+        if (this._tentative && !d.tentative) return false;   // 等一等，看有没有人认我
+        if (d.started !== this.started) return d.started;    // 对局比大厅要紧
+        if (!d.started) return d.term < this.term || (d.term === this.term && key < this.key);   // 没有局面可丢：还给更早的房主
+        if (d.seq !== seq) return d.seq > seq;
+        if (d.isolated !== stale) return stale;              // 一样新：刚回来的跟上一直在下的，再留后接任的（座位信息更新）
         return d.term > this.term || (d.term === this.term && key < this.key);
     }
 
@@ -990,7 +1012,7 @@ class OnlineSession {
         this.hostKey = d.hostKey;
         this.term = d.term;
         this.roster = d;
-        if (this.started && !d.started) { this.gameId = null; this.gameEngine.resetToReady(); }   // 接任者开过局，又回到原房主的大厅
+        if (this.started && !d.started) { this.gameId = null; this._boardSeq = 0; this.gameEngine.resetToReady(); }   // 接任者开过局，又回到原房主的大厅
         this.started = d.started;
         if (!d.started) this._backup = null;
         this._hostGone = false;
@@ -1014,11 +1036,11 @@ class OnlineSession {
 
     _demote() {
         this.isHost = false;
+        this._boardSeq = this.seq;
         this._previousHostId = null;
         this._previousHostKey = null;
         this.offer = null;
         this._isolated = false;
-        this._unbroken = false;
         this._reconnectedAt = null;
         this._tentative = false;
         clearTimeout(this._takeoverTimer);
@@ -1039,6 +1061,12 @@ class OnlineSession {
                 this._heir = d.key;
                 if (this._stray) this._onRoster(...this._stray);   // 接任者的名册可能先到
             }
+            return;
+        }
+        if (d.to === this.selfId) {
+            // 我让位给他，他也让位给我（消息交错）：由座位键小的接着当，另一位带着跟随者过去
+            if (this.key < this.hostKey) this._becomeHost();
+            else this.actYield.send({ to: this.hostId, key: this.hostKey });
             return;
         }
         this.hostId = d.to;
@@ -1064,30 +1092,35 @@ class OnlineSession {
     }
 
     /**
-     * 可接任座位，局面新的在前，一样新的按座位顺序。
+     * 在场的可接任座位，按座位顺序；seq 为 null 的还连着房主。
      * 自己按连接认座（同身份的第二个标签页不算），别人按证明过的身份认（刷新后连接 ID 变了也算在场）
      */
     _successors() {
         const { seats, started } = this.roster || this._backup.roster;
         const connected = this._connectedPeers(), mine = this._progress(), at = new Map();
-        for (const [id, key] of this._proven) if (connected.has(id)) at.set(key, this._heard.get(id) ?? mine);   // 没报的当作一样新
+        for (const [id, key] of this._proven) if (connected.has(id)) at.set(key, this._heard.has(id) ? this._heard.get(id) : mine);   // 旧版页面不报：当作一样新
         const here = s => (s.key !== this.key ? s.key !== this.hostKey && at.has(s.key)
             : this.roster ? s.peerId === this.selfId : !at.has(s.key));
         return seats.filter(s => (s.colors.length || !started) && here(s))
-            .map(s => ({ me: s.key === this.key, seq: s.key === this.key ? mine : at.get(s.key) }))
-            .sort((a, b) => b.seq - a.seq);
+            .map(s => ({ me: s.key === this.key, seq: s.key === this.key ? mine : at.get(s.key) }));
     }
 
-    /** 自己接任的次序：rank = -1 无资格（观战者等）；behind = 有人的局面比我新 */
+    /**
+     * 自己接任的次序，局面新的在前：rank = -1 无资格（观战者等）；behind = 有人的局面比我新；
+     * alone = 没有别人也在等房主；hosted = 有人还连着房主
+     */
     _standing() {
-        const all = this._successors(), rank = all.findIndex(s => s.me);
-        return { rank, behind: rank > 0 && all[0].seq > all[rank].seq, alone: all.length < 2 };
+        const seats = this._successors(), all = seats.filter(s => s.seq !== null).sort((a, b) => b.seq - a.seq), rank = all.findIndex(s => s.me);
+        return { rank, behind: rank > 0 && all[0].seq > all[rank].seq, alone: all.length < 2, hosted: all.length < seats.length };
     }
 
-    /** 手里有没有能接着下的局面。刚刷新、还没收到局面的没有：用空棋盘接任会覆盖所有人的对局 */
-    _hasGame() {
+    /**
+     * 手里有没有能接着下的局面。刚刷新、还没收到局面的没有：用空棋盘接任会覆盖所有人的对局。
+     * 开局前不接 3.0 房主的任：他回来后不会让位，房间会一直有两个房主
+     */
+    _canTakeOver() {
         if (!this.roster) return !this._backup.roster.started || !!this._backup.game;
-        return !this.started || this.gameEngine.gameState.gamePhase !== 'ready';
+        return this.started ? this.gameEngine.gameState.gamePhase !== 'ready' : !this._legacyHost();
     }
 
     _startFailoverTimer(wait = ONLINE_FAILOVER_MS) {
@@ -1099,13 +1132,13 @@ class OnlineSession {
             if (!this.active || this.isHost || (this.roster ? !this._hostGone : this._joinIssue === 'host-mismatch')) return;   // 有房主
             const now = this._standing();
             // 除自己外看不见别的在座玩家时，分不清是房主掉了还是自己掉线：不接任
-            const eligible = before.rank >= 0 && now.rank >= 0 && !now.alone && this._hasGame();
+            const eligible = before.rank >= 0 && now.rank >= 0 && !now.alone && this._canTakeOver();
             // 排名靠后了说明更优先的人又连上了：把机会让给他
             if (eligible && now.rank <= before.rank && (before.behind || !now.behind)) {
                 if (this.roster || this._restoreSeat()) this._becomeHost();
             }
-            // 接任轮不到自己，房间里却有认不出的房主（断线期间换过房主）：重新加入
-            else if (!eligible && this._strayHost) this._rejoin();
+            // 接任轮不到自己，房间里却有认不出的房主（断线期间换过房主），或者只有我连不上房主：重新加入
+            else if (!eligible && (this._strayHost || (this.roster && now.rank >= 0 && now.alone && now.hosted))) this._rejoin();
             else this._startFailoverTimer();
         }, wait + Math.max(0, before.rank) * ONLINE_FAILOVER_STEP_MS + (before.behind ? ONLINE_FAILOVER_MS : 0));   // 局面旧的多等一轮
     }
@@ -1128,7 +1161,7 @@ class OnlineSession {
         this.hostId = (seat(roster.hostKey) || {}).peerId || null;
         this.gameId = gameId;
         this.myColors = seat(this.key).colors.slice();
-        this._lastSeq = seq;
+        this._lastSeq = this._boardSeq = seq;
         this._joinIssue = null;
         this._clearHostWait();
         if (this.inProgress() && window.gameInterface) window.gameInterface.closeSetup();
@@ -1148,6 +1181,7 @@ class OnlineSession {
         this._previousHostKey = appointed ? null : this.hostKey;
         this.banned = new Set(this.roster.banned);
         this._met = new Set(this.roster.seats.map(s => s.key));
+        this._loyal = new Set(appointed ? this._connectedKeys() : []);   // 指定接任时，在场的人都会收到通知
         this.participants = this.roster.seats.map(s => (s.key === this.key
             ? { key: s.key, name: s.name, colors: s.colors.slice(), id: this.selfId }
             : {
@@ -1159,14 +1193,16 @@ class OnlineSession {
         this.hostId = this.selfId;
         this.hostKey = this.key;
         this.term++;
-        this.seq = this._lastSeq;
+        this.seq = this._boardSeq;
+        if (this.started) this.gameId = this.gameId || Net.Protocol.randomId(12);   // 让过位的人手里没有局号
         this._hostGone = false;
         this._followed = appointed;
         this._tentative = !appointed;
-        this._unbroken = appointed && !!this.roster.unbroken;
         // 没有任何在座玩家认这个新房主：退回普通玩家重新加入，避免出现两个房主
         if (!appointed) this._takeoverTimer = setTimeout(() => {
-            if (this.active && this.isHost && !this._followed) this._rejoin();
+            if (!this.active || !this.isHost || this._followed) return;
+            // 旧版页面不会说自己有没有房主，却没认我：多半房主还在，不能带着局面反复接任
+            this._rejoin(![...this._proven].some(([id, key]) => !this._heard.has(id) && this._byKey(key)));
         }, TAKEOVER_CONFIRM_MS);
         this._sendRoster();
         this._sendState();
@@ -1218,6 +1254,7 @@ class OnlineSession {
             if (this._reconnectedAt === null) this._reconnectedAt = Date.now();
         }
         this._met.add(key);
+        this._loyal.add(key);
         if (peerId === this._previousHostId) this._previousHostId = null;   // 原房主已认账
         p.id = peerId;
         if (p.pending === peerId) p.pending = null;
@@ -1331,7 +1368,7 @@ class OnlineSession {
             return;
         }
         this.term = d.term;
-        this._lastSeq = d.seq;
+        this._lastSeq = this._boardSeq = d.seq;
         this._backup = null;
         this.started = true;
         this._resyncPending = false;
@@ -1362,6 +1399,7 @@ class OnlineSession {
             this._resync();
             return;
         }
+        this._boardSeq = d.seq;
         if (gs.currentPlayer !== d.cp || gs.turn !== d.turn) this._resync();
         this._saveRecord();
         this.view.render();
@@ -1418,8 +1456,13 @@ class OnlineSession {
             && (p.key === this.key || this._asksUndo.has(p.id)));
     }
 
+    _tell(p, text) {
+        if (p.key === this.key) this.view.notify(text);
+        else this._notice(text, p.id);
+    }
+
     _askUndo(p) {
-        const tell = text => (p.key === this.key ? this.view.notify(text) : this._notice(text, p.id));
+        const tell = text => this._tell(p, text);
         if (this.offer) { tell('还在等大家答复，稍后再试'); return; }
         if (!this.gameEngine.undoAction()) { tell(this.gameEngine.undoRefusal()); return; }
         const voters = this._undoVoters(p);
@@ -1443,7 +1486,7 @@ class OnlineSession {
     }
 
     _onIntent(d, peerId) {
-        if (d.kind === 'progress') { this._heard.set(peerId, d.seq); return; }
+        if (d.kind === 'progress') { this._onProgress(d, peerId); return; }
         if (!this.isHost) return;
         const p = this._byKey(this._proven.get(peerId));
         if (!p || p.id !== peerId) return;
@@ -1495,7 +1538,7 @@ class OnlineSession {
     }
 
     _offerDraw(p) {
-        if (this.offer) return;
+        if (this.offer) { this._tell(p, '还在等大家答复，稍后再试'); return; }
         if (this.gameEngine.botsRefuseDraw()) { this._notice(`${p.name || '玩家'} 求和，电脑不同意`); return; }
         this._propose(p, {}, this.participants.filter(q => q.id || q.key === this.key));
     }
@@ -1657,7 +1700,6 @@ class OnlineSession {
         const p = this._byKey(key);
         if (!p) return;
         this.banned.add(key);
-        this._met.delete(key);
         if (p.id) this.actKick.send({}, { target: p.id });
         this._voidDraw();
         if (this.inProgress() && p.colors.length) this._hostAct({ type: 'resign', colors: p.colors.slice(), reason: 'kicked' });

@@ -25,14 +25,9 @@ defaults:
 jobs:
   check:
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      issues: write
-      actions: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
-      TITLE: 联机中继可用的太少了
+    outputs:
+      result: ${{ steps.relays.outcome }}
+      report: ${{ steps.report.outputs.text }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -46,17 +41,37 @@ jobs:
         run: |
           check() { npm run -s check:relays -- --min=8 | tee relays.txt; }
           check || { sleep 300; check; }
+      - name: 记下结果
+        id: report
+        if: always() && steps.relays.outcome != 'skipped'
+        run: |
+          { echo 'text<<RELAY_REPORT_END'; cat relays.txt; echo 'RELAY_REPORT_END'; } >> "$GITHUB_OUTPUT"
+
+  # 只有默认分支的结果才动 issue；写权限也只给这一步，不给上面装依赖、连中继的步骤
+  remind:
+    needs: check
+    if: always() && github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TITLE: 联机中继可用的太少了
+      REPORT: ${{ needs.check.outputs.report }}
+    steps:
       - name: 提醒
-        if: failure() && steps.relays.outcome == 'failure' && github.event_name != 'pull_request'
+        if: needs.check.outputs.result == 'failure'
         run: |
           {
             echo '可用的公共中继不到 8 个，再少下去联机会变慢或连不上。请在 `js/utils/Config.js` 的 `RELAYS` 里换掉坏的，做法见 README「联机信令中继」。'
-            printf '\n```\n%s\n```\n' "$(cat relays.txt)"
+            printf '\n```\n%s\n```\n' "$REPORT"
           } > body.md
           OPEN=$(gh issue list --state open --search "in:title \"$TITLE\"" --json number --jq '.[0].number // empty')
           if [ -n "$OPEN" ]; then gh issue edit "$OPEN" --body-file body.md; else gh issue create --title "$TITLE" --body-file body.md; fi
       - name: 恢复后关闭提醒
-        if: success() && github.event_name != 'pull_request'
+        if: needs.check.outputs.result == 'success'
         run: |
           OPEN=$(gh issue list --state open --search "in:title \"$TITLE\"" --json number --jq '.[0].number // empty')
           if [ -n "$OPEN" ]; then gh issue close "$OPEN" --comment '中继已恢复。'; fi
