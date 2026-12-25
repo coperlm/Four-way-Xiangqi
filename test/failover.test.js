@@ -326,6 +326,25 @@ run('房主断网接任测试', async () => {
     await leaveAll(all);
   }
 
+  {
+    // 指定的接任者连得上所有人，但另外两位早就自己选了房主、又下了几手
+    const { host, guests: [a, b, c], all } = await table(4, { settings: { mode: 'ffa' } });
+    await play(all, 3);
+    for (const x of [b, c]) net.__cut(host.session.selfId, x.session.selfId);
+    await advance(FAILOVER + STEP);
+    const boss = hosts([b, c])[0];
+    await play([b, c], 1);
+    await advance(S.OnlineSession.OFFLINE_WAIT_MS + BotDriver.BOT_DELAY_MS * 2);
+    await play([b, c], 1);
+    const before = sig(b), moves = b.gs.moveHistory.length, mine = a.gs.moveHistory.length;
+    t('[指定接任] 前提：另外两位下得更多', !!boss && sig(c) === before && moves > mine, `${moves} ${mine}`);
+    host.session.leave();
+    await settle(30);
+    for (let i = 0; i < 3 && !together([a, b, c]); i++) await advance(FAILOVER);
+    t('[指定接任] 接任者跟上他们，不丢棋', together([a, b, c]) && b.gs.moveHistory.length >= moves, `${hosts([a, b, c]).map(x => x.name)} ${moves} -> ${b.gs.moveHistory.length}`);
+    await leaveAll(all);
+  }
+
   // ===== 断成两半，两边都有在座的玩家：房主那边一直有人认他，恢复后以他为准，不丢房主 =====
   {
     const { host, guests: [a, b, c], all } = await table(4, { settings: { mode: 'ffa' } });

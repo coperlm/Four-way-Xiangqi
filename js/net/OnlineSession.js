@@ -1181,7 +1181,7 @@ class OnlineSession {
         this._previousHostKey = appointed ? null : this.hostKey;
         this.banned = new Set(this.roster.banned);
         this._met = new Set(this.roster.seats.map(s => s.key));
-        this._loyal = new Set(appointed ? this._connectedKeys() : []);   // 指定接任时，在场的人都会收到通知
+        this._loyal = new Set();   // 连着的人也可能早就另选了房主：等他们来报到才算
         this.participants = this.roster.seats.map(s => (s.key === this.key
             ? { key: s.key, name: s.name, colors: s.colors.slice(), id: this.selfId }
             : {
