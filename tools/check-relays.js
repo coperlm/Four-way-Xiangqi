@@ -2,9 +2,10 @@
  * 检查联机信令中继是否真的能转发（公共中继会陆续停运或改规则，Config.RELAYS 需要不时更新）。
  * 运行: npm run check:relays              检查 Config.RELAYS
  *       npm run check:relays -- wss://…   检查指定的中继（挑选替补时用）
+ *       npm run check:relays -- --min=8   至少 8 个可用就算通过（每周自动检查用，坏一两个不影响联机）
  *
  * 做法与联机库一致：一条连接订阅，另一条连接发一个签过名的临时事件（kind 20000–29999，
- * 按房间散列，所以多试几种），订阅方收到才算可用。全部可用时退出码 0，否则 1。
+ * 按房间散列，所以多试几种），订阅方收到才算可用。全部可用（或达到 --min）时退出码 0，否则 1。
  */
 const crypto = require('crypto');
 const Config = require('../js/utils/Config.js');
@@ -30,7 +31,11 @@ function probe(url, schnorr, keys) {
       sockets.push(socket);
       socket.onopen = () => open(socket);
       socket.onerror = () => finish('连不上');
-      socket.onmessage = e => onMessage(JSON.parse(e.data));
+      socket.onmessage = e => {
+        let message;
+        try { message = JSON.parse(e.data); } catch (err) { finish('回应格式不对'); return; }
+        onMessage(message);
+      };
     });
     const refused = m => {
       if (m[0] === 'OK' && m[2] === false) finish(m[3]);
@@ -60,7 +65,9 @@ function probe(url, schnorr, keys) {
 (async () => {
   const { schnorr } = await import('@noble/secp256k1');
   const keys = schnorr.keygen();
-  const urls = process.argv.length > 2 ? process.argv.slice(2) : Config.RELAYS;
+  const args = process.argv.slice(2), given = args.filter(a => !a.startsWith('--'));
+  const urls = given.length ? given : Config.RELAYS;
+  const min = Number((args.find(a => a.startsWith('--min=')) || '').slice(6)) || urls.length;
   const results = new Map(urls.map(url => [url, []]));
   for (let i = 0; i < ROUNDS; i++) {
     await Promise.all(urls.map(async url => results.get(url).push(await probe(url, schnorr, keys))));
@@ -74,5 +81,5 @@ function probe(url, schnorr, keys) {
     console.log(`${good.length === ROUNDS ? '✓' : '✗'} ${good.length}/${ROUNDS} ${url.padEnd(36)} ${slowest} ${why}`);
   }
   console.log(`\n${urls.length - bad}/${urls.length} 个中继稳定可用`);
-  process.exit(bad ? 1 : 0);
+  process.exit(urls.length - bad < min ? 1 : 0);
 })();

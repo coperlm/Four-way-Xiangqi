@@ -322,8 +322,9 @@ html[data-theme="dark"] .chess-cell:is(.premove-from, .premove-to){ outline-colo
 .editor__box .disc:disabled{ opacity:.28; cursor:default; }
 .editor__box .disc[aria-pressed="true"]{ outline:3px solid var(--turn); outline-offset:2px; }
 .editor__tools .btn{ padding-inline:.2rem; }
-.editor__end{ display:grid; grid-template-columns:1.25fr .8fr 1fr; gap:6px; }
-.editor__end .btn{ padding-inline:.2rem; }
+.editor__end{ display:grid; grid-template-columns:1.25fr 1.8fr; gap:6px; }
+.editor__go{ display:grid; grid-template-columns:.8fr 1fr; gap:6px; }
+.editor__go .btn{ padding-inline:.2rem; }
 .editor__end .input{ padding-left:.6rem; font-size:.875rem; }
 @media (orientation:portrait) and (max-width:639px){ body:has(#editorBar:not(.hidden)) .side--right{ display:none; } }
 /* 兵卒的朝向，只在摆棋时显示 */
@@ -334,11 +335,12 @@ body:has(#editorBar:not(.hidden)) .disc[data-facing="left"]::before{ content:"�
 body:has(#editorBar:not(.hidden)) .disc[data-facing="right"]::before{ content:"→"; }
 @media (orientation:landscape){
   .editor__box{ grid-template-columns:repeat(4, 1fr); }
-  .editor__end{ grid-template-columns:1fr 1.6fr; } .editor__end .input{ grid-column:1 / -1; }
+  .editor__end{ display:contents; }
+  .editor__go{ position:sticky; bottom:0; z-index:1; grid-template-columns:1fr 1.6fr; background:var(--surface); box-shadow:0 0 0 8px var(--surface); }   /* 左栏放不下时也一直看得见 */
 }
 @media (orientation:landscape) and (max-width:1100px){
   .editor{ padding:8px; } .editor__colors, .editor__tools{ gap:4px; } .editor__box{ gap:4px; } .editor__box .disc{ font-size:1rem; }
-  .editor__tools{ grid-template-columns:1fr 1fr; } .editor__end{ grid-template-columns:1fr; }
+  .editor__tools{ grid-template-columns:1fr 1fr; }
 }
 
 /* ===================== 面板：联机状态、走子记录 ===================== */

@@ -77,7 +77,7 @@ class GameEngine {
             window.gameInterface.openSetup();
             return;
         }
-        if (this.online) { this.session.startMatch(); return; }
+        if (this.online) { this.session.view.start(); return; }
         if (this.session) this.session.cancelPending();
         const ui = window.gameInterface;
         this.newGame(this.session ? this.session.settings : Config.DEFAULT_RULES, [], ui ? ui.readBots() : {}, ui ? ui.start : null);

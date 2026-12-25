@@ -36,7 +36,7 @@ class OnlineView {
         if (this.el.invite && this._canShare()) this.el.invite.querySelector('span').textContent = '邀请朋友';
         on(this.el.join, 'click', () => s.join(this.el.joinInput ? this.el.joinInput.value : ''));
         on(this.el.joinInput, 'keydown', e => { if (e.key === 'Enter') { e.preventDefault(); s.join(this.el.joinInput.value); } });
-        on(this.el.start, 'click', () => s.startMatch());
+        on(this.el.start, 'click', () => this.start());
         on(this.el.fillBots, 'click', () => s.fillBots());
         on(this.el.botLevel, 'change', () => s.setBotLevel(this.el.botLevel.value));
         on(this.el.leave, 'click', () => this.leave());
@@ -179,6 +179,20 @@ class OnlineView {
         this.setStatus(text, 'ok');
     }
 
+    /** 开局。有人不在时先问：直接开的话，他的位置就没了 */
+    async start() {
+        const s = this.session;
+        let choice = false;
+        const absent = () => (s.canStart() ? s.absentees() : []).map(p => p.name || '玩家').join('、');
+        for (let asked = '', now; (now = absent()) && now !== asked; asked = now) {   // 确认框开着时可能又有人掉线
+            const enough = s._lineup().length >= s._minPlayers();   // 不算他也够人，才能直接开
+            choice = await Utils.confirmModal(`${now} 不在房间里。可以先让电脑代下，回来后归还座位${enough ? '；直接开局的话，回来可能只能观战' : ''}。`,
+                '电脑代下', '再等等', enough ? '直接开局' : '');
+            if (!choice) return;
+        }
+        s.startMatch(choice === true);
+    }
+
     /** 还在局里时先问一句：误点一下，座位就交给电脑了 */
     async leave() {
         const s = this.session, gs = s.gameEngine.gameState;
@@ -212,11 +226,11 @@ class OnlineView {
      * 页内非阻塞询问（不能用 confirm()：后台标签页里会被浏览器直接当“取消”）。
      * @returns {Promise<boolean|null>} null = 提议已作废
      */
-    promptDraw(name) {
+    promptDraw(name, undo) {
         this.closeDrawPrompt();
         const $ = id => (typeof document !== 'undefined' && document.getElementById ? document.getElementById(id) : null);
         const box = $('drawPrompt'), text = $('drawPromptText'), ok = $('drawAcceptBtn'), no = $('drawRejectBtn');
-        const question = `『${name}』提议和棋，是否同意？`;
+        const question = undo ? `『${name}』想悔棋，是否同意？` : `『${name}』提议和棋，是否同意？`;
         if (!box || !text || !ok || !no) return Promise.resolve(confirm(question));   // 无 DOM（测试）时退化
         text.textContent = question;
         box.classList.remove('hidden');

@@ -169,8 +169,10 @@
                     <select id="editorFirst" class="input" aria-label="谁先走">
                         <option value="0">红方先走</option><option value="2">绿方先走</option><option value="1">蓝方先走</option><option value="3">黑方先走</option>
                     </select>
-                    <button id="editorCancelBtn" class="btn" type="button">取消</button>
-                    <button id="editorDoneBtn" class="btn btn--primary" type="button">摆好了</button>
+                    <div class="editor__go">
+                        <button id="editorCancelBtn" class="btn" type="button">取消</button>
+                        <button id="editorDoneBtn" class="btn btn--primary" type="button">摆好了</button>
+                    </div>
                 </div>
             </section>
 
@@ -360,6 +362,7 @@
             <div id="confirmModalText" class="modal-text"></div>
             <div class="modal-actions">
                 <button id="confirmModalCancel" class="btn">取消</button>
+                <button id="confirmModalOther" class="btn hidden"></button>
                 <button id="confirmModalOk" class="btn btn--primary">确定</button>
             </div>
         </div>
@@ -389,7 +392,7 @@
                 <ul>
                     <li>点自己的棋子选中（会亮出可走的位置），再点目标位置落下；电脑上也可以按住棋子拖过去。</li>
                     <li>行棋顺序：红 → 绿 → 蓝 → 黑。轮到谁，谁的棋子和玩家卡会亮起来。</li>
-                    <li>悔棋可以连点多次，每次都会记入「悔棋记录」。有电脑时会一直退到真人的上一步。</li>
+                    <li>悔棋可以连点多次，每次都会记入「悔棋记录」。有电脑时会一直退到真人的上一步。联机时要对手同意，队友和电脑不用问。</li>
                     <li>键盘：方向键移动、回车选子和落子，<b>ESC</b> 取消选择或关闭窗口，<b>Ctrl+Z</b> 悔棋，<b>Ctrl+N</b> 新游戏。</li>
                 </ul>
                 <h4>棋盘</h4>
@@ -463,7 +466,7 @@
                 <h4>加入房间</h4>
                 <ul>
                     <li>打开邀请链接会自动加入，也可以输入房间号加入。发链接更稳妥，它带有房主的身份信息，不会连到冒充的人。</li>
-                    <li>新旧版本的页面不能互通，加入不了时请大家都刷新页面。</li>
+                    <li>加入不了时，请大家都刷新页面，更新到同一个版本。</li>
                 </ul>
                 <h4>电脑补位</h4>
                 <ul>
@@ -480,7 +483,9 @@
                     <li>一局结束后 <b>10 分钟</b>没有操作会自动断开以节省流量，点「重新连接」就能回到房间。</li>
                     <li>轮到离线的玩家时倒计时暂停，<b>90 秒</b>没回来就由电脑代下，他回来后归还座位。</li>
                     <li>房主点「离开房间」时，马上由另一位玩家接任。</li>
-                    <li>房主突然掉线时，20 秒后由另一位在线玩家接任。如果除你以外没有别的玩家在线，就等房主回来。</li>
+                    <li>房主突然掉线时，约 20 秒后由另一位在线玩家接任。如果除你以外没有别的玩家在线，就等房主回来。</li>
+                    <li>还没开局时也会接任，原房主回来后房间还给他。</li>
+                    <li>再来一局时有人不在，可以让电脑先代下，他回来后归还座位。</li>
                 </ul>
                 <h4>预备走子（四人联机）</h4>
                 <ul>

@@ -71,7 +71,7 @@ class CDP {
   try {
     const portFile = path.join(profile, 'DevToolsActivePort');
     let port = null;
-    for (let i = 0; i < 100 && !port; i++) {
+    for (let i = 0; i < 300 && !port; i++) {
       try { port = parseInt(fs.readFileSync(portFile, 'utf8').split('\n')[0], 10) || null; } catch (e) { await sleep(100); }
     }
     if (!port) throw new Error('chromium 未就绪（DevToolsActivePort 未出现）');
@@ -365,6 +365,23 @@ class CDP {
       await p.close();
     }
 
+    // ================= 手机横屏摆棋：「摆好了」不用滚动就看得见，其他按钮滚过去也不被它挡住 =================
+    for (const [width, height] of [[844, 390], [667, 375], [1024, 600], [1280, 800]]) {
+      const p = await newPage(null, BASE, { viewport: { width, height, deviceScaleFactor: 1, mobile: height < 500 } });
+      await p.click('#modeLocalBtn');
+      await p.click('#editStartBtn');
+      await p.wait('!document.getElementById("editorBar").classList.contains("hidden")');
+      const seen = await p.eval(`(() => {
+        const side = document.querySelector('.side--left'), hit = id => { const e = document.getElementById(id), b = e.getBoundingClientRect(), at = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2); return !!at && e.contains(at); };
+        side.scrollTop = 0;
+        const top = hit('editorDoneBtn') && hit('editorCancelBtn');
+        side.scrollTop = 1e4;
+        const bottom = hit('editorDoneBtn') && hit('editorFirst') && hit('editorFillBtn') && hit('editorClearBtn');
+        return { top, bottom, room: side.scrollHeight - side.clientHeight }; })()`);
+      t(`[摆棋/${width}×${height}] 「摆好了」一直看得见，也不挡别的按钮`, seen.top && seen.bottom, J(seen));
+      await p.close();
+    }
+
     // ================= 自己摆棋：点选、拖动、开局对电脑、刷新续局、从回放接着下 =================
     for (const [name, viewport] of [['电脑', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false }], ['手机', { width: 360, height: 640, deviceScaleFactor: 1, mobile: true }]]) {
       const p = await newPage(null, BASE, { viewport });
@@ -567,9 +584,14 @@ class CDP {
         await resigner.click('#confirmModalOk');
         for (const g of rest) t('[联机] 终局结算框', await g.wait('!document.getElementById("resultModal").classList.contains("hidden")'));
 
-        // 第二局
-        await hideModals(newHost);
-        await newHost.eval('window.onlineSession.startMatch()');
+        // 第二局：原房主不在，先问要不要电脑代下
+        await newHost.click('#resultAgainBtn');
+        t('[再来一局] 有人不在先问', await newHost.wait('!document.getElementById("confirmModal").classList.contains("hidden") && /不在房间里/.test(document.getElementById("confirmModalText").textContent)')
+          && (await newHost.eval('window.gameEngine.gameState.gamePhase')) === 'finished');
+        const buttons = await newHost.eval(`(() => { const list = [...document.querySelectorAll('#confirmModal .btn')].map(b => b.getBoundingClientRect());
+          return { n: list.filter(b => b.width).length, fits: list.every(b => b.left >= 0 && b.right <= innerWidth), text: [...document.querySelectorAll('#confirmModal .btn')].map(b => b.textContent + (b.scrollWidth > b.clientWidth + 1 ? '!' : '')).join() }; })()`);
+        t('[再来一局] 三个选择都放得下', buttons.n === 3 && buttons.fits && buttons.text === '再等等,直接开局,电脑代下', J(buttons));
+        await newHost.click('#confirmModalOther');
         for (const g of rest) await g.wait('window.gameEngine.gameState.gamePhase === "playing"');
         t('[联机] 第二局历史清空且同步', (await converge(rest)) && (await resigner.eval('window.gameEngine.gameState.moveHistory.length')) === 0
           && !(await resigner.eval('!document.getElementById("resultModal").classList.contains("hidden")')));

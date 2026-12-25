@@ -11,6 +11,7 @@
 //   auth    任意→任意      连上时各自证明身份（公钥 + 签名）
 //   hello   玩家→房主      昵称（入座请求）
 //   intent  玩家→房主      走子 / 悔棋 / 认输 / 求和 / 重同步请求 / 离开
+//           玩家→玩家      没有房主时互报进度（3.1 起；旧版页面会丢弃）
 //   chat    任意→全体
 //
 // 身份：每个浏览器一对 schnorr 密钥，私钥从不上网。签名绑定房间号与收发双方的连接 ID，转发无效。
@@ -47,32 +48,36 @@ const Protocol = (() => {
         && (s.bot === undefined || str(s.bot, 16))    // 电脑的棋力；真人没有这一项
         && (s.away === undefined || s.away === true); // 真人不在，电脑代下
     const MAX_BANNED = 64;
+    const keys = a => Array.isArray(a) && a.length <= MAX_BANNED && a.every(k => hex(k, 24));
 
     const valid = {
         roster: d => obj(d) && uint(d.term) && hex(d.hostKey, 24) && uint(d.since) && typeof d.started === 'boolean'
             && obj(d.settings) && Array.isArray(d.seats) && d.seats.length <= MAX_PARTICIPANTS && d.seats.every(seat)
             && typeof d.isolated === 'boolean' && typeof d.tentative === 'boolean'
-            && Array.isArray(d.banned) && d.banned.length <= MAX_BANNED
-            && d.banned.every(k => hex(k, 24)),
+            // 3.1 起，两个房主碰面时比较用：局面进度、可以让位给谁
+            && (d.seq === undefined || uint(d.seq)) && (d.rivals === undefined || keys(d.rivals)) && keys(d.banned),
         state: d => obj(d) && uint(d.term) && uint(d.seq) && str(d.gameId, 32) && obj(d.game)
             && (d.startedAt === null || uint(d.startedAt)) && uint(d.elapsed)
             && (d.played === undefined || uint(d.played)),   // 本局已下的毫秒数（3.0 起）：各端时钟不一定准，不能直接用房主的开始时刻
         update: d => obj(d) && uint(d.term) && uint(d.seq) && str(d.gameId, 32) && action(d.action)
             && color(d.cp) && uint(d.turn) && uint(d.elapsed),
-        draw: d => obj(d) && uint(d.id) && (d.type === 'void' || (d.type === 'offer' && str(d.name, 64) && hex(d.by, 24))),
+        // undo：请求的是悔棋，不是和棋；只发给 hello 里声明过 undo 的页面
+        draw: d => obj(d) && uint(d.id) && (d.undo === undefined || d.undo === true)
+            && (d.type === 'void' || (d.type === 'offer' && str(d.name, 64) && hex(d.by, 24))),
         notice: d => obj(d) && str(d.text, MAX_NOTICE),
         kick: d => obj(d),
         yield: d => obj(d) && str(d.to, 64) && hex(d.key, 24)
             && (d.leaving === undefined || d.leaving === true),   // 房主离开前指定接任者
         auth: d => obj(d) && hex(d.pub, 64) && hex(d.sig, 128),
-        // bots：这个页面支持电脑（2.6 起）；heir：能直接接过房主（2.7 起）
-        hello: d => obj(d) && str(d.name, 64) && [d.bots, d.heir].every(v => v === undefined || v === true),
+        // bots：这个页面支持电脑（2.6 起）；heir：能直接接过房主（2.7 起）；undo：能答复悔棋请求
+        hello: d => obj(d) && str(d.name, 64) && [d.bots, d.heir, d.undo].every(v => v === undefined || v === true),
         intent: d => {
             if (!obj(d)) return false;
             switch (d.kind) {
                 case 'move': return coord(d.from) && coord(d.to);
                 case 'undo': case 'resign': case 'draw-offer': case 'resync': case 'leave': return true;
                 case 'draw-answer': return uint(d.id) && typeof d.accept === 'boolean';
+                case 'progress': return uint(d.seq) && (d.hosted === undefined || d.hosted === true);   // hosted：我还连着房主
                 default: return false;
             }
         },

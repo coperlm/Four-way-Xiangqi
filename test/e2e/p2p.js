@@ -39,7 +39,7 @@ const listen = server => new Promise(r => server.listen(0, '127.0.0.1', () => r(
 
   try {
     let port = null;
-    for (let i = 0; i < 100 && !port; i++) {
+    for (let i = 0; i < 300 && !port; i++) {
       try { port = parseInt(fs.readFileSync(path.join(profile, 'DevToolsActivePort'), 'utf8'), 10) || null; } catch (e) { await sleep(100); }
     }
     if (!port) throw new Error('chromium 未就绪');
@@ -196,6 +196,41 @@ const listen = server => new Promise(r => server.listen(0, '127.0.0.1', () => r(
       t('[P2P] 玩家点离开后马上由电脑代下', await other.wait('window.onlineSession.seatList().some(s => s.away && s.bot)', 3000));
     }
     for (const p of [a, b]) t('[P2P] 无页面报错', p.errors.length === 0, p.errors.slice(0, 3).join(' | '));
+    for (const p of [a, b]) await p.close();
+
+    // 房主突然断网：开局前，以及对局中其他人又都刷新
+    const takeover = async lobby => {
+      const name = lobby ? '开局前房主断网' : '房主断网后其他人都刷新', boss = await newPage();
+      await boss.eval('window.onlineSession.create()');
+      await boss.wait('window.onlineSession.active && window.onlineSession.roomId');
+      const url = BASE + await boss.eval('window.onlineSession.inviteQuery()'), others = [await newPage(url), await newPage(url)];
+      await boss.wait('window.onlineSession.participants.filter(p => p.id).length === 3', 45000);
+      for (const g of others) await g.wait('window.onlineSession.roster && window.onlineSession.seatList().length === 3');
+      if (!lobby) {
+        await boss.eval('window.onlineSession.startMatch()');
+        for (const g of others) await g.wait('window.onlineSession.myColors.length && window.gameEngine.gameState.gamePhase === "playing"');
+        await moveAs(boss);
+        for (const g of others) await g.wait(`${moves} === 1`);
+      }
+      await boss.close();
+      if (!lobby) await Promise.all(others.map(g => g.reload()));
+      let heir = null;
+      for (let i = 0; i < 700 && !heir; i++) {
+        for (const g of others) if (await g.eval('!!window.onlineSession && window.onlineSession.isHost && !window.onlineSession._tentative').catch(() => false)) heir = g;
+        await sleep(100);
+      }
+      t(`[P2P] ${name}：有人接任`, !!heir);
+      if (!heir) return;
+      const other = others.find(g => g !== heir);
+      t(`[P2P] ${name}：另一位跟上`, await other.wait(`window.onlineSession.hostId === ${J(await heir.eval('window.onlineSession.selfId'))} && window.onlineSession.seatList().filter(s => s.online).length === 2`));
+      if (lobby) {
+        await heir.eval('window.onlineSession.startMatch()');
+        await other.wait('window.gameEngine.gameState.gamePhase === "playing"');
+      }
+      t(`[P2P] ${name}：接着下，局面还在`, (await heir.eval(moves)) === (lobby ? 0 : 1) && (await other.eval('window.onlineSession.myColors.length')) > 0 && await converge(others));
+      for (const p of others) t(`[P2P] ${name}：无页面报错`, p.errors.length === 0, p.errors.slice(0, 3).join(' | '));
+    };
+    await Promise.all([takeover(true), takeover(false)]);
   } catch (e) {
     t('运行异常', false, e && e.stack);
   } finally {
